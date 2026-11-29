@@ -1,0 +1,66 @@
+# Superhive 登録フォームの入力内容
+
+## Primary Information
+
+**Product Name**
+```
+Spline Surface
+```
+
+**Slug / URL**
+```
+spline-surface
+```
+
+**Price in US Dollars**
+```
+5.00
+```
+アーリーバード価格。最初の 50 本が売れたら手で通常価格に上げる（自動で切り替わる仕組みはない前提）。
+通常価格に上げるときは、superhive_page.html の「early bird」の箱も消す。
+
+**Include SUPPORT Period**
+（任意）
+
+**Social Media Excerpt**（225 文字以内）
+```
+Build smooth, car-body-style surfaces in Blender 5.x from curves, no NURBS knowledge needed. Join patches at G1/G2, check seams with Zebra and Seam Colors, and export one welded mesh.
+```
+
+## Product Page Description
+`docs/superhive_page.html` の中身を、エディタの `</>`（コードビュー）に貼り付ける。
+先に `docs/images/` の hero_zebra / seam_colors / follow_arrows / body_zebra / diagnose を
+画像ボタンでアップロードし、`<img src="...">` をアップロード先の URL に差し替える。
+
+## Tags（12 個まで）
+```
+nurbs, surface modeling, hard surface, car modeling, automotive, class a surface, curves, zebra, continuity, g2, product design, modeling tools
+```
+
+## Software Info
+- **Minimum Blender Version**: 5.0
+- **Blender Version Tested Up To**: 5.3（自動テストは 5.0 と 5.3、実機確認は Windows の 5.3）
+- **Render Engine**: Cycles、Eevee（To Mesh の結果は普通のメッシュなので、どちらでもそのまま描ける。サンプル .blend も同じ）
+
+## Documentation
+`docs/superhive_documentation.html` を `</>` に貼り付ける（インストール、考え方、作例、確かめ方、キー、困ったとき、制約、不具合報告）。
+
+## FAQ（Question / Answer）
+1. **Do I need to know NURBS?**
+   No. You draw curves or start from a preset, and the add-on builds and joins the surfaces. G0 / G1 / G2 are explained in the documentation, and Seam Colors shows them in colour.
+2. **Which Blender versions does it support?**
+   Blender 5.0 or later. It is tested with 5.0 and 5.3. Older versions (4.x) are not supported.
+3. **Can I export to CAD (IGES / STEP)?**
+   No. The patches are Blender NURBS surfaces, and To Mesh turns them into one welded mesh for rendering, games or export to other 3D software. It is not a manufacturing-grade CAD tool.
+4. **Can it cut holes into a surface (trimming)?**
+   Not directly. Openings such as windows and lights are built by surrounding them with separate patches; the documentation shows how. This keeps every seam editable and smooth.
+5. **What if I edit a patch by hand?**
+   It is marked as hand-edited, and Live Update never overwrites it. Press Regenerate when you want the recipe's shape back.
+6. **Is it only for cars?**
+   No. Anything with smooth, reflective surfaces works: product design, appliances, helmets, boat hulls. It is not meant for sculpting or organic characters.
+7. **The early-bird price: do I get updates?**
+   Yes. Everyone who buys gets the later updates at no extra cost.
+8. **I found a bug. What should I send?**
+   Press Copy Bug Report in the Help panel and paste the text into a GitHub issue (link in the documentation). A small .blend that shows the problem helps a lot.
+9. **Is the source code open?**
+   Yes, it is GPL-3.0-or-later, like Blender. Buying supports further development and gets you updates and support.

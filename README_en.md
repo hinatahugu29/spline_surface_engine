@@ -40,7 +40,7 @@ Requires Blender 5.0 or later (tested with 5.3 on Windows; the automated tests a
 - NURBS export (IGES / STEP). The output is Blender surfaces and meshes.
 
 ## Documents
-- `docs/MANUAL.md` manual (Japanese), `docs/FEATURES.md` feature list, `docs/WORKFLOWS.md` six step-by-step workflows, `docs/CHANGELOG.md` history (in English), `docs/VALIDATION_body.md` what building the body sample turned up, `docs/CHECKLIST_hands_on.md` what to check by hand.
+- `docs/MANUAL.md` manual (Japanese), `docs/FEATURES.md` feature list, `docs/WORKFLOWS.md` seven step-by-step workflows, `docs/CHANGELOG.md` history (in English), `docs/VALIDATION_body.md` what building the body sample turned up, `docs/CHECKLIST_hands_on.md` what to check by hand.
 - Tests: `py tools/run_tests.py` runs all suites (`--no-gui` skips the two that open a Blender window).
 
 ## Reporting a bug

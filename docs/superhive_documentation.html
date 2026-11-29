@@ -1,0 +1,118 @@
+<!--
+  Superhive "Documentation" field for Spline Surface (fragment). Paste into the editor's </> code view.
+  Plain tags only, so it survives editors that strip styles. Source: docs/MANUAL.md (Japanese), sections 2-9.
+-->
+
+<h2>Install</h2>
+<ol>
+  <li>Download <code>spline_surface-x.y.z.zip</code>. Do not unpack it.</li>
+  <li>In Blender: <strong>Edit &gt; Preferences &gt; Add-ons</strong>, open the menu at the top right, choose <strong>Install from Disk</strong> and pick the ZIP.</li>
+  <li>In the 3D Viewport press <strong>N</strong>. A <strong>Spline Surface</strong> tab appears in the sidebar.</li>
+</ol>
+<p>Requires Blender 5.0 or later. Tested with 5.0 and 5.3.</p>
+
+<h2>Key ideas</h2>
+<h3>Patches and edges</h3>
+<p>Each surface is a <strong>patch</strong>: a Blender NURBS surface shaped by a grid of control points. Its two directions are <strong>U</strong> and <strong>V</strong>, and its four edges are <strong>U0, U1, V0, V1</strong>. When a tool asks you to pick an edge, the edge name is shown as you hover.</p>
+
+<h3>Continuity: G0, G1, G2</h3>
+<table>
+  <tr><th>Grade</th><th>What matches</th><th>What you see</th></tr>
+  <tr><td><strong>G0</strong></td><td>Position</td><td>A visible crease</td></tr>
+  <tr><td><strong>G1</strong></td><td>Tangent</td><td>No crease, but reflections change width at the seam</td></tr>
+  <tr><td><strong>G2</strong></td><td>Curvature</td><td>Reflections flow through the seam. The target for car body panels</td></tr>
+</table>
+
+<h3>Recipes and Live Update</h3>
+<ul>
+  <li>Every patch the add-on makes remembers how it was made (its <strong>recipe</strong>): which patch, which edge, which settings.</li>
+  <li>Move a source patch or curve and everything built from it is rebuilt (<strong>Live Update</strong>, Group panel).</li>
+  <li><strong>Regenerate</strong> rebuilds from the recipe at any time. Renaming a source is fine; the recipe follows the new name.</li>
+  <li>One Ctrl+Z undoes a tool together with everything it rebuilt.</li>
+</ul>
+
+<h3>Hand-edited patches</h3>
+<p>If you move a patch's control points yourself (Edit Mode, or G in Object Mode), the patch is marked <strong>hand-edited</strong> and Live Update never overwrites it. Press Regenerate to go back to the recipe's shape.</p>
+
+<h3>Locked points</h3>
+<p>Tools that shape a patch's inside (Soft Pull, Fair, Control Mesh) never move the control points that hold a seam: 1 row for G0, 2 rows for G1, 3 rows for G2. <strong>Control Points</strong> (Inspect panel) shows them: orange is locked, light blue is free.</p>
+
+<h2>Getting started</h2>
+<h3>Example A: join two patches and round the corner</h3>
+<ol>
+  <li><strong>Add Patch</strong> (Create). In the redo panel at the bottom left, set Shape to <em>Dome</em>.</li>
+  <li><strong>Extend Edge</strong> (Grow &amp; Connect), then click an edge. Mouse wheel sets the length, C switches G1 / G2.</li>
+  <li>Add a second patch, rotate it and place it near the first patch's edge.</li>
+  <li>Select both, with the patch that should move as the active one, and run <strong>Match Edge</strong> at G0. The edges meet with a crease.</li>
+  <li><strong>Fillet</strong>: click the seam, press Enter, set the radius with the wheel and click. Both patches are trimmed and a rounded patch fills the gap.</li>
+  <li>Turn on <strong>Seam Colors</strong> and <strong>Zebra</strong> (Inspect). Seams should be green (G2) and stripes unbroken.</li>
+  <li>Select all patches and press <strong>To Mesh</strong> (Output).</li>
+</ol>
+
+<h3>Example B: a surface from a curve network</h3>
+<ol>
+  <li>Press <strong>+</strong> next to <strong>Curve Network</strong> (Create). A grid of crossing curves appears.</li>
+  <li>Turn on <strong>Network Check</strong>. When the panel says <em>ready</em>, the grid can become a surface.</li>
+  <li>Shape the curves. <strong>Move Crossing</strong> moves a crossing point with both curves; <strong>Fair Curves</strong> removes wobbles.</li>
+  <li>Select all the curves and press <strong>Curve Network</strong>. Each cell becomes a patch, joined at G2 inside.</li>
+  <li>From now on, move a curve and the surface follows.</li>
+</ol>
+
+<h3>Openings (windows, lights)</h3>
+<p>The add-on does not cut holes into a patch. Instead, surround the opening with several patches: draw the panel outline and the opening outline, connect their corners with curves, and build one <strong>Coons</strong> patch per side. <strong>Project Curve</strong> lays a flat outline onto an existing surface. Round the opening's edge with <strong>Flange</strong> or <strong>Fillet</strong>.</p>
+
+<h2>Checking the result</h2>
+<ol>
+  <li><strong>Diagnose</strong> with nothing selected: problems worst first, each with a suggested fix. Tick the ones you meant (a deliberate crease) and they stay hidden.</li>
+  <li><strong>Seam Colors</strong>: every seam in its grade (G2 green, G1 yellow, G0 red).</li>
+  <li><strong>Zebra</strong>: stripes should not break or suddenly change width at a seam.</li>
+  <li><strong>Curvature Comb</strong>: the outline of the comb should be smooth. Check curves before building surfaces; it is easier to fix there.</li>
+  <li><strong>Check Continuity</strong>: the numbers for each seam, with a button that jumps to it.</li>
+  <li>Smooth a patch's inside with <strong>Fair</strong>, shape it locally with <strong>Soft Pull</strong>.</li>
+  <li>Measure panel gaps with <strong>Panel Gap</strong> and even them out with <strong>Even Gap</strong>.</li>
+</ol>
+
+<h2>Keys in the click tools</h2>
+<table>
+  <tr><th>Where</th><th>Key</th><th>Does</th></tr>
+  <tr><td>Any edge-picking tool</td><td>Wheel</td><td>Length, tension, radius</td></tr>
+  <tr><td></td><td>C</td><td>G0 / G1 / G2</td></tr>
+  <tr><td></td><td>Esc / right click</td><td>Cancel</td></tr>
+  <tr><td>Bridge Edges</td><td>F</td><td>Flip which ends are paired</td></tr>
+  <tr><td>Sweep</td><td>F / R / S / T</td><td>Start from the other end / rotate with the rail / straight end / where the straight end stops</td></tr>
+  <tr><td>Fill Hole</td><td>Enter</td><td>Fill with the picked edges</td></tr>
+  <tr><td>Loft</td><td>Click / Backspace / Enter</td><td>Pick in order / drop the last / build</td></tr>
+  <tr><td>Fillet</td><td>Enter / V / Backspace</td><td>Go to radius / corner patches on or off / back to picking</td></tr>
+  <tr><td>Soft Pull</td><td>L / D / T / F</td><td>Point, line or control point / line direction / taper / falloff shape</td></tr>
+  <tr><td></td><td>N / X / Y / Z / V</td><td>Pull along normal / an axis / the screen</td></tr>
+  <tr><td></td><td>Ctrl+Z / Enter / Esc</td><td>Undo one stroke / confirm / cancel all</td></tr>
+  <tr><td>Curve Points</td><td>Click / drag / Ctrl+click</td><td>Add a point / pull or slide / remove a point</td></tr>
+  <tr><td></td><td>Wheel / F / E / N</td><td>Range / falloff / pin ends / crossing curves follow</td></tr>
+  <tr><td>Constrained Move (Edit Mode)</td><td>N / T / B / H / K</td><td>Normal / tangent / binormal / handle length only / keep G2</td></tr>
+</table>
+
+<h2>Troubleshooting</h2>
+<table>
+  <tr><th>Message or symptom</th><th>What to do</th></tr>
+  <tr><td><em>no edge lies close to the reference patch</em></td><td>Match Edge: the edges are too far apart. Move the patches closer or raise Gap Tolerance (Create) for a moment.</td></tr>
+  <tr><td>Fillet finds no seam</td><td>The two edges must touch exactly. Run Match Edge at G0 first.</td></tr>
+  <tr><td><em>the radius is too large</em></td><td>The radius does not fit the patch. Make it smaller.</td></tr>
+  <tr><td><em>boundary loop is not closed</em></td><td>Coons: curve ends do not meet. Use Snap Ends, or raise Gap Tolerance. Blender's own Nurbs Path has Endpoint off by default; use Line / Arc (Create) instead.</td></tr>
+  <tr><td>Curve Network: curves do not cross</td><td>Turn on Network Check; missing crossings are drawn in red.</td></tr>
+  <tr><td>A patch does not follow Live Update</td><td>It is hand-edited (the panel says so). Regenerate it; your hand edits are lost.</td></tr>
+  <tr><td>Small round patches look faceted after To Mesh</td><td>Raise Curve Detail. For everything else raise Mesh Resolution.</td></tr>
+  <tr><td>To Mesh warns <em>not manifold</em></td><td>Three or more patches share one edge (a moulding on a seam). The vertices are in the vertex group <em>non_manifold</em>.</td></tr>
+  <tr><td><em>not rebuilt after undo (point count changed)</em></td><td>Select the named patches and press Regenerate.</td></tr>
+</table>
+
+<h2>Limits</h2>
+<ul>
+  <li>No trimming (cutting holes into a patch). Build openings from separate patches.</li>
+  <li>No IGES / STEP export. The output is Blender NURBS surfaces and meshes.</li>
+  <li>Fill Hole and corner patches are G1 (not G2) near their corners and centre.</li>
+  <li>Move Crossing and Fair Curves work on Bezier curves only.</li>
+  <li>Supported patches: NURBS surface, Endpoint on, Cyclic off, all weights 1. Everything the add-on makes meets this.</li>
+</ul>
+
+<h2>Reporting a bug</h2>
+<p>Select the patches involved and press <strong>Copy Bug Report</strong> in the <strong>Help</strong> panel (bottom of the sidebar, collapsed at first). Paste the text into a new issue at <a href="https://github.com/hinatahugu29/spline_surface_engine/issues">GitHub Issues</a>, with what you did and what you expected. A small .blend that shows the problem helps a lot.</p>
