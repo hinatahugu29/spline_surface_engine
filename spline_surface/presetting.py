@@ -12,6 +12,7 @@ import numpy as np
 
 from .bridge.write_surface import build_surface_data
 from .core import presets
+from .flanging import call_op
 from .recipe import _make_active, raw_meta, store_meta
 
 KIND_ITEMS = [
@@ -97,9 +98,10 @@ class SS_OT_add_preset(bpy.types.Operator):
             context.view_layer.update()
             seams = json.dumps([[made[a].name, ea, made[b].name, eb]
                                 for a, ea, b, eb in presets.SEAMS[self.kind]])
-            if bpy.ops.spline_surface.fillet(seams=seams, radius=self.radius, continuity='G2',
-                                             corners=False) != {'FINISHED'}:
-                self.report({'WARNING'}, "The shoulder could not be rounded (radius too large?)")
+            why = call_op(bpy.ops.spline_surface.fillet, seams=seams, radius=self.radius,
+                          continuity='G2', corners=False)
+            if why is not None:
+                self.report({'WARNING'}, "The shoulder could not be rounded" + why)
         return {'FINISHED'}
 
 

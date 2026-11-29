@@ -23,6 +23,18 @@ from .recipe import META_KEY, _make_active, store_meta, surface_edges
 _ARC_TENSION = 1.5
 
 
+def call_op(op, **kwargs):
+    """Run a nested operator. Returns None when it finished, else ": reason" for a warning.
+    Called from Python, an operator that reports an error raises RuntimeError instead of
+    returning {'CANCELLED'}; let the outer tool keep what it made and warn instead."""
+    try:
+        if op(**kwargs) == {'FINISHED'}:
+            return None
+        return ""
+    except RuntimeError as e:
+        return ": " + str(e).replace("Error: ", "").strip()
+
+
 class SS_OT_flange(pick.ModalPicker, bpy.types.Operator):
     bl_idname = "spline_surface.flange"
     bl_label = "Flange"
@@ -121,18 +133,17 @@ class SS_OT_flange(pick.ModalPicker, bpy.types.Operator):
         face_like(wall, source, settings)
         _make_active(context, wall)
         if outside:
-            result = bpy.ops.spline_surface.bridge_edges(
-                source_a=source.name, edge_a=self.edge, source_b=wall.name, edge_b='V0',
-                continuity='G1', tension=_ARC_TENSION)
-            if result != {'FINISHED'}:
-                self.report({'WARNING'}, "The wall was added, but the fold could not be rounded")
+            why = call_op(bpy.ops.spline_surface.bridge_edges,
+                          source_a=source.name, edge_a=self.edge, source_b=wall.name, edge_b='V0',
+                          continuity='G1', tension=_ARC_TENSION)
+            if why is not None:
+                self.report({'WARNING'}, "The wall was added, but the fold could not be rounded" + why)
         elif self.radius > 0.0:
             seams = json.dumps([[source.name, self.edge, wall.name, 'V0']])
-            result = bpy.ops.spline_surface.fillet(
-                seams=seams, radius=self.radius, continuity='G2', corners=False)
-            if result != {'FINISHED'}:
-                self.report({'WARNING'}, "The wall was added, but the fold could not be rounded "
-                                         "(radius too large for the wall?)")
+            why = call_op(bpy.ops.spline_surface.fillet,
+                          seams=seams, radius=self.radius, continuity='G2', corners=False)
+            if why is not None:
+                self.report({'WARNING'}, "The wall was added, but the fold could not be rounded" + why)
         return {'FINISHED'}
 
 

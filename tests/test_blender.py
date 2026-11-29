@@ -2142,6 +2142,14 @@ def run():
     finally:
         filleting_mod.part_flips = real_part_flips
     assert spline_surface.live._state["busy"] is False, "Live Update was left switched off"
+    # a wall too shallow for the radius: the wall stays, the fold is left sharp, no traceback
+    bpy.context.scene.cursor.location = (0, 770, 0)
+    bpy.ops.spline_surface.add_patch(shape='PLANE', points_u=4, points_v=4)
+    thin_src = bpy.context.active_object.name
+    assert bpy.ops.spline_surface.flange(source=thin_src, edge='V1', length=0.001, angle=90.0,
+                                         radius=0.05) == {'FINISHED'}
+    assert bpy.data.objects.get(thin_src + "_flange") is not None
+    print("shallow flange kept sharp")
     # Return: a second flange off the free edge of the first wall
     assert bpy.ops.spline_surface.flange(source=wall.name, edge='V1', length=0.2, angle=90.0,
                                          radius=0.04) == {'FINISHED'}
