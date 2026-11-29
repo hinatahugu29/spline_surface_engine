@@ -1,0 +1,14 @@
+# GitHub Pages: the docs/ folder of main is the documentation site
+# https://hinatahugu29.github.io/spline_surface_engine/
+title: Spline Surface
+description: Smooth, car-body-style surfaces in Blender, built from curves
+theme: jekyll-theme-cayman
+lang: en
+# store listings and internal notes stay in the repository, off the site
+exclude:
+  - booth_description.txt
+  - superhive_page.html
+  - superhive_documentation.html
+  - superhive_fields.md
+  - note_article.md
+  - CHECKLIST_hands_on.md

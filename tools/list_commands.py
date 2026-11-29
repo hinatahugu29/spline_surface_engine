@@ -1,7 +1,8 @@
-"""Write docs/COMMANDS.md: every command the add-on shows, panel by panel.
+"""Write docs/COMMANDS.md (Japanese) and docs/en/commands.md (English, for the
+documentation site): every command the add-on shows, panel by panel.
 
-    py tools/list_commands.py           # write the file
-    py tools/list_commands.py --check   # exit 1 if the file is out of date
+    py tools/list_commands.py           # write both files
+    py tools/list_commands.py --check   # exit 1 if either file is out of date
 
 Read straight from the source (no Blender needed): the sidebar panels in the
 order ui.classes registers them, the buttons each panel's draw() can show
@@ -17,24 +18,42 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "spline_surface")
 OUT = os.path.join(ROOT, "docs", "COMMANDS.md")
+OUT_EN = os.path.join(ROOT, "docs", "en", "commands.md")
+OUTS = {"ja": OUT, "en": OUT_EN}
+_LANG = ["ja"]      # the language build() is writing; read by the helpers below
+
+
+def _t(ja, en):
+    return en if _LANG[0] == "en" else ja
+
 PREFIX = "spline_surface."
 
 # Menus the add-on appends to: (module, function, where it shows)
-MENUS = [("__init__", "_add_menu", "3D ビュー → Add → Surface（オブジェクトモード）"),
-         ("curveediting", "_context_menu", "カーブの編集モード → 右クリックメニュー")]
+MENUS = [("__init__", "_add_menu", ("3D ビュー → Add → Surface（オブジェクトモード）",
+                                    "3D Viewport → Add → Surface (Object Mode)")),
+         ("curveediting", "_context_menu", ("カーブの編集モード → 右クリックメニュー",
+                                            "Curve Edit Mode → right-click menu"))]
 
 # The conditions in the panels' draw code, in words (unknown ones are shown as code).
 CONDITIONS = {
-    "meta is not None": "Extend・Bridge Edges・Corner Fill で作った面がアクティブのとき",
-    "entries": "アクティブな面に Match Edge の追従があるとき（追従ごとに1行）",
-    "relinks": "シーンを Full Copy して、元のシーンのカーブを読んでいる面があるとき",
-    "on": "Panel Gap がオンのとき",
-    "s.diagnose_hidden": "Diagnose で「意図した形」の印を付けた所があるとき",
+    "meta is not None": ("Extend・Bridge Edges・Corner Fill で作った面がアクティブのとき",
+                         "An Extend, Bridge Edges or Corner Fill patch is active"),
+    "entries": ("アクティブな面に Match Edge の追従があるとき（追従ごとに1行）",
+                "The active patch follows a neighbour by Match Edge (one row per link)"),
+    "relinks": ("シーンを Full Copy して、元のシーンのカーブを読んでいる面があるとき",
+                "After Scene > Full Copy, while patches still read the original scene's curves"),
+    "on": ("Panel Gap がオンのとき", "Panel Gap is on"),
+    "s.diagnose_hidden": ("Diagnose で「意図した形」の印を付けた所があるとき",
+                          "Some Diagnose findings are marked as intended"),
 }
 
 PANEL_NOTES = {
-    "SS_PT_curves": "カーブ編集（v0.83〜）。編集モードでは Slide・Dissolve・Constrained Move が加わる",
+    "SS_PT_curves": ("カーブ編集（v0.83〜）。編集モードでは Slide・Dissolve・Constrained Move が加わる",
+                     "Curve editing. In Edit Mode, Slide, Dissolve and Constrained Move are added"),
 }
+
+MODES = {"both": ("オブジェクト／編集", "Object / Edit"), "edit": ("カーブの編集モード", "Curve Edit"),
+         "object": ("オブジェクト", "Object"), "any": ("どのモードでも", "Any")}
 
 
 def _modules():
@@ -83,13 +102,13 @@ def _operators(mods):
             poll = attr(cls, "poll")
             poll_src = ast.get_source_segment(src, poll) if isinstance(poll, ast.FunctionDef) else ""
             if "EDIT_CURVE" in poll_src and "OBJECT" in poll_src:
-                mode = "オブジェクト／編集"
+                mode = "both"
             elif "EDIT_CURVE" in poll_src:
-                mode = "カーブの編集モード"
+                mode = "edit"
             elif "OBJECT" in poll_src:
-                mode = "オブジェクト"
+                mode = "object"
             else:
-                mode = "どのモードでも"
+                mode = "any"
             desc = attr(cls, "bl_description") or ""
             found[idname] = {"label": attr(cls, "bl_label") or idname, "desc": " ".join(desc.split()),
                              "mode": mode, "modal": isinstance(attr(cls, "modal"), ast.FunctionDef),
@@ -143,7 +162,7 @@ def _label_text(mods, mod, src, node, parents):
     if isinstance(node, ast.IfExp):
         on, off = _const(node.body), _const(node.orelse)
         if isinstance(on, str) and isinstance(off, str):
-            return "%s（オンの間は「%s」）" % (off, on)
+            return _t("%s（オンの間は「%s」）", "%s (\"%s\" while on)") % (off, on)
     v = _const(node)
     if isinstance(v, str):
         return v
@@ -173,17 +192,19 @@ def _condition(src, node, parents, stop, mods=None, mod=None):
         elif isinstance(p, ast.If) and child in p.orelse:
             conds.append("not (" + ast.get_source_segment(src, p.test) + ")")
         child, p = p, parents.get(p)
-    row = "一覧の行ごと（結果があるとき）" if per_row else ""
+    row = _t("一覧の行ごと（結果があるとき）", "One per row of results") if per_row else ""
     if not conds:
         return row
     text = " and ".join(reversed(conds))
     if "EDIT_CURVE" in text and "not" not in text:
-        words = "カーブの編集モードのとき"
+        words = _t("カーブの編集モードのとき", "In Curve Edit Mode")
     elif text in CONDITIONS:
-        words = CONDITIONS[text]
+        words = _t(*CONDITIONS[text])
     else:
-        words = "条件付き：`%s`" % text.replace("|", "\\|")
-    return words if not row or "1行" in words else words + "、" + row
+        words = _t("条件付き：`%s`", "When `%s`") % text.replace("|", "\\|")
+    if not row or "1行" in words or "one row" in words:
+        return words
+    return words + _t("、", "; ") + row
 
 
 def _calls(mods, mod, fn_node, seen=(), cond=""):
@@ -257,26 +278,59 @@ def _esc(s):
     return s.replace("|", "\\|")
 
 
-def build():
+_INTRO_JA = [
+    "# コマンド一覧（UI の棚卸し）", "",
+    "サイドバー（N キー → **Spline Surface** タブ）とメニューに出る操作を、画面に出る順に全部並べた一覧です。"
+    "実機で確かめるときのチェック表として使えます（確認の列に ✔ を付けていく）。",
+    "",
+    "- **ボタン**：画面に出る名前。（ ）の中は、状況で変わる名前",
+    "- **モード**：押せるモード。オブジェクト／編集＝オブジェクトモードとカーブの編集モードの両方。どのモードでも＝モードの制限なし（表示の切り替えなど）",
+    "- **種類**：**ビュー** は押すと 3D ビューでクリック・ドラッグする操作（Esc でやめる）。**即時** は押すとすぐ実行（多くは左下の「最後の操作を調整」で値を変えられる）",
+    "- **出るとき**：いつも出ているか、ある状態のときだけ出るか（条件はソースの式のまま）",
+    "- **説明**：ボタンにマウスを乗せると出る説明（英語）と同じ文。使い方の詳しい説明は [説明書](MANUAL.md)",
+    "",
+    "この一覧はソースから作っています（`py tools/list_commands.py`）。ボタンを足したのに作り直していないと、テストが失敗します。",
+    ""]
+
+_INTRO_EN = [
+    "---", "title: Command list", "---", "",
+    "# Command list", "",
+    "Every button of the sidebar (press N in the 3D Viewport → **Spline Surface** tab) and the menus, "
+    "in the order they appear. [Back to the documentation](index.md)", "",
+    "- **Button**: the name on screen. Text in brackets: the name changes with the situation",
+    "- **Mode**: where it can be pressed. Object / Edit = Object Mode and Curve Edit Mode. Any = no limit (display toggles)",
+    "- **Type**: **Viewport** - you click or drag in the 3D Viewport afterwards (Esc cancels). "
+    "**Instant** - runs at once; most can be tweaked in the Adjust Last Operation panel at the bottom left",
+    "- **Shown**: always, or only in some situations",
+    "- **Description**: the tooltip you see when hovering the button", "",
+    "This page is generated from the add-on's source, so it always matches the current version.", ""]
+
+
+def build(lang="ja"):
+    """The command list as Markdown, in Japanese (docs/COMMANDS.md, with a check column for
+    hands-on testing) or English (docs/en/commands.md, for the documentation site)."""
+    _LANG[0] = lang
+    try:
+        return _build()
+    finally:
+        _LANG[0] = "ja"
+
+
+def _build():
+    en = _LANG[0] == "en"
+    check = "" if en else " |"
     mods = _modules()
     ops = _operators(mods)
     shown = set()
-    lines = ["# コマンド一覧（UI の棚卸し）", "",
-             "サイドバー（N キー → **Spline Surface** タブ）とメニューに出る操作を、画面に出る順に全部並べた一覧です。"
-             "実機で確かめるときのチェック表として使えます（確認の列に ✔ を付けていく）。",
-             "",
-             "- **ボタン**：画面に出る名前。（ ）の中は、状況で変わる名前",
-             "- **モード**：押せるモード。オブジェクト／編集＝オブジェクトモードとカーブの編集モードの両方。どのモードでも＝モードの制限なし（表示の切り替えなど）",
-             "- **種類**：**ビュー** は押すと 3D ビューでクリック・ドラッグする操作（Esc でやめる）。**即時** は押すとすぐ実行（多くは左下の「最後の操作を調整」で値を変えられる）",
-             "- **出るとき**：いつも出ているか、ある状態のときだけ出るか（条件はソースの式のまま）",
-             "- **説明**：ボタンにマウスを乗せると出る説明（英語）と同じ文。使い方の詳しい説明は [説明書](MANUAL.md)",
-             "",
-             "この一覧はソースから作っています（`py tools/list_commands.py`）。ボタンを足したのに作り直していないと、テストが失敗します。",
-             ""]
+    lines = list(_INTRO_EN if en else _INTRO_JA)
+    kind_word = lambda modal: _t("ビュー", "Viewport") if modal else _t("即時", "Instant")
     for name, label, parent, calls in _panels(mods):
         if name == "SS_PT_main":
             continue
-        head = "## %s" % label if parent in (None, "SS_PT_main") else "### %s（%s の中）" % (label, parent.replace("SS_PT_", ""))
+        if parent in (None, "SS_PT_main"):
+            head = "## %s" % label
+        else:
+            head = _t("### %s（%s の中）", "### %s (inside %s)") % (label, parent.replace("SS_PT_", ""))
         rows = []
         section = ""
         seen_here = set()
@@ -293,21 +347,29 @@ def build():
             info = ops.get(idname, {"label": idname, "desc": "", "mode": "?", "modal": False})
             button = text if (text and not text.startswith("(")) else info["label"]
             if text and text.startswith("("):
-                button = "%s（名前は状況で変わる）" % info["label"]
+                button = _t("%s（名前は状況で変わる）", "%s (name changes)") % info["label"]
             if text == "":
-                button = "（アイコンだけ）%s" % info["label"]
-            rows.append("| %s | %s | `%s` | %s | %s | %s | %s | |" % (
-                _esc(section), _esc(button), idname[len(PREFIX):], info["mode"],
-                "ビュー" if info["modal"] else "即時", when or "いつも", _esc(info["desc"])))
+                button = _t("（アイコンだけ）%s", "(icon only) %s") % info["label"]
+            mode = _t(*MODES[info["mode"]]) if info["mode"] in MODES else info["mode"]
+            rows.append("| %s | %s | `%s` | %s | %s | %s | %s |%s" % (
+                _esc(section), _esc(button), idname[len(PREFIX):], mode,
+                kind_word(info["modal"]), when or _t("いつも", "Always"), _esc(info["desc"]), check))
         if not rows:
             continue
         lines += [head, ""]
         if name in PANEL_NOTES:
-            lines += [PANEL_NOTES[name], ""]
-        lines += ["| まとまり | ボタン | 操作 | モード | 種類 | 出るとき | 説明 | 確認 |",
-                  "|---|---|---|---|---|---|---|---|"]
+            lines += [_t(*PANEL_NOTES[name]), ""]
+        if en:
+            lines += ["| Group | Button | Operator | Mode | Type | Shown | Description |",
+                      "|---|---|---|---|---|---|---|"]
+        else:
+            lines += ["| まとまり | ボタン | 操作 | モード | 種類 | 出るとき | 説明 | 確認 |",
+                      "|---|---|---|---|---|---|---|---|"]
         lines += rows + [""]
-    lines += ["## メニュー", "", "| 場所 | ボタン | 操作 | モード | 種類 | 確認 |", "|---|---|---|---|---|---|"]
+    if en:
+        lines += ["## Menus", "", "| Where | Button | Operator | Mode | Type |", "|---|---|---|---|---|"]
+    else:
+        lines += ["## メニュー", "", "| 場所 | ボタン | 操作 | モード | 種類 | 確認 |", "|---|---|---|---|---|---|"]
     for mod, fn, where in MENUS:
         node = next(f for f in mods[mod][1].body if isinstance(f, ast.FunctionDef) and f.name == fn)
         for _, kind, data in _calls(mods, mod, node):
@@ -316,32 +378,43 @@ def build():
             idname = data[0]
             shown.add(idname)
             info = ops.get(idname, {"label": idname, "mode": "?", "modal": False})
-            lines.append("| %s | %s | `%s` | %s | %s | |" % (where, _esc(info["label"]), idname[len(PREFIX):],
-                                                         info["mode"], "ビュー" if info["modal"] else "即時"))
+            mode = _t(*MODES[info["mode"]]) if info["mode"] in MODES else info["mode"]
+            lines.append("| %s | %s | `%s` | %s | %s |%s" % (_t(*where), _esc(info["label"]), idname[len(PREFIX):],
+                                                         mode, kind_word(info["modal"]), check))
     lines.append("")
     rest = sorted(set(ops) - shown)
-    lines += ["## パネルやメニューに出ないもの", "",
-              "ほかの操作の中から呼ばれる、または一覧の行の中のボタンとして出るものです。",
-              "", "| 操作 | 名前 | 説明 |", "|---|---|---|"]
+    if en:
+        lines += ["## Not in a panel or menu", "",
+                  "Called from inside other tools, or shown as a button within a row of results.",
+                  "", "| Operator | Name | Description |", "|---|---|---|"]
+    else:
+        lines += ["## パネルやメニューに出ないもの", "",
+                  "ほかの操作の中から呼ばれる、または一覧の行の中のボタンとして出るものです。",
+                  "", "| 操作 | 名前 | 説明 |", "|---|---|---|"]
     lines += ["| `%s` | %s | %s |" % (i[len(PREFIX):], _esc(ops[i]["label"]), _esc(ops[i]["desc"])) for i in rest]
     if not rest:
-        lines += ["| （なし：すべての操作がパネルかメニューに出ています） | | |"]
-    lines += ["", "合計：%d の操作（パネル・メニューに出るもの %d）" % (len(ops), len(set(ops) & shown)), ""]
+        lines += [_t("| （なし：すべての操作がパネルかメニューに出ています） | | |",
+                     "| (none: every operator is in a panel or menu) | | |")]
+    lines += ["", _t("合計：%d の操作（パネル・メニューに出るもの %d）",
+                     "Total: %d operators (%d in panels and menus)") % (len(ops), len(set(ops) & shown)), ""]
     return "\n".join(lines)
 
 
 def main():
-    text = build()
-    if "--check" in sys.argv:
-        old = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""
-        if old != text:
-            print("docs/COMMANDS.md is out of date: run  py tools/list_commands.py")
-            sys.exit(1)
-        print("docs/COMMANDS.md is up to date")
-        return
-    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    print("wrote", OUT)
+    for lang, out in OUTS.items():
+        text = build(lang)
+        rel = os.path.relpath(out, ROOT).replace(os.sep, "/")
+        if "--check" in sys.argv:
+            old = open(out, encoding="utf-8").read() if os.path.exists(out) else ""
+            if old != text:
+                print("%s is out of date: run  py tools/list_commands.py" % rel)
+                sys.exit(1)
+            print(rel, "is up to date")
+            continue
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print("wrote", rel)
 
 
 if __name__ == "__main__":

@@ -2074,7 +2074,7 @@ def test_fit_many_samples_fast():
 
 
 def test_command_list_up_to_date():
-    """docs/COMMANDS.md lists every button: rebuilt from the source, it must match."""
+    """docs/COMMANDS.md and docs/en/commands.md list every button: rebuilt from the source, it must match."""
     import importlib.util
     root = os.path.join(os.path.dirname(__file__), "..")
     spec = importlib.util.spec_from_file_location("list_commands", os.path.join(root, "tools", "list_commands.py"))
@@ -2084,7 +2084,21 @@ def test_command_list_up_to_date():
     have = open(os.path.join(root, "docs", "COMMANDS.md"), encoding="utf-8").read()
     assert have == want, "docs/COMMANDS.md is out of date: run  py tools/list_commands.py"
     assert "（なし：すべての操作がパネルかメニューに出ています）" in want      # no button went missing
+    want_en = lc.build("en")
+    have_en = open(os.path.join(root, "docs", "en", "commands.md"), encoding="utf-8").read()
+    assert have_en == want_en, "docs/en/commands.md is out of date: run  py tools/list_commands.py"
+    assert "条件付き" not in want_en, "a panel condition has no English wording in CONDITIONS"
 
+
+
+def test_site_guide_matches_superhive():
+    """The site's English guide (docs/en/index.md) carries the same text as the Superhive
+    Documentation field (docs/superhive_documentation.html), so the two do not drift apart."""
+    root = os.path.join(os.path.dirname(__file__), "..")
+    src = open(os.path.join(root, "docs", "superhive_documentation.html"), encoding="utf-8").read()
+    body = src.split("-->", 1)[1].strip()
+    site = open(os.path.join(root, "docs", "en", "index.md"), encoding="utf-8").read()
+    assert body in site, "docs/en/index.md is out of date: copy the body of docs/superhive_documentation.html"
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

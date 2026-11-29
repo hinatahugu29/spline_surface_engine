@@ -13,7 +13,7 @@ Surfaces are Blender NURBS surface patches; when the shape is right, weld them i
 |---|---|
 | ![Body sample](docs/images/body_zebra.jpg) | ![Diagnose](docs/images/diagnose.jpg) |
 
-The full documentation is in Japanese (see `docs/MANUAL.md`). The panel and button names are in English.
+Documentation site: https://hinatahugu29.github.io/spline_surface_engine/ (English user guide and command list; the full manual is in Japanese). The panel and button names are in English.
 
 ## Install
 1. Take `spline_surface-x.y.z.zip` (from `dist/` or the release).

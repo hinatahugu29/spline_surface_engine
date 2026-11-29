@@ -29,6 +29,7 @@ Blender 5.0 以降（Windows の 5.3 で動作確認。自動テストは 5.0 �
 GNU General Public License v3.0 以降（GPL-3.0-or-later）。個人・商用のどちらの制作にも使えます。作ったモデルの権利は作った方にあります。
 
 ## 文書
+- [説明書サイト（英語・日本語）](https://hinatahugu29.github.io/spline_surface_engine/)
 - [English summary](README_en.md)
 - [説明書](docs/MANUAL.md)：考え方、全機能の説明、操作キー、困ったとき、不具合の報告
 - [機能一覧](docs/FEATURES.md)：何ができるか、何ができないか、検証の状況

@@ -64,3 +64,10 @@ nurbs, surface modeling, hard surface, car modeling, automotive, class a surface
    Press Copy Bug Report in the Help panel and paste the text into a GitHub issue (link in the documentation). A small .blend that shows the problem helps a lot.
 9. **Is the source code open?**
    Yes, it is GPL-3.0-or-later, like Blender. Buying supports further development and gets you updates and support.
+
+## 説明書サイト（GitHub Pages）
+- 入口：https://hinatahugu29.github.io/spline_surface_engine/
+- 英語の説明書：…/en/ 、コマンド一覧：…/en/commands
+- `docs/` を main に push すると自動で更新される。英語の説明書（docs/en/index.md）は
+  docs/superhive_documentation.html の本文と同じで、ずれるとテストが失敗する。
+  コマンド一覧は `py tools/list_commands.py` で日英両方を作り直す。
