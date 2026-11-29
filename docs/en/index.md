@@ -106,6 +106,7 @@ title: User guide
   <tr><td><em>boundary loop is not closed</em></td><td>Coons: curve ends do not meet. Use Snap Ends, or raise Gap Tolerance. Blender's own Nurbs Path has Endpoint off by default; use Line / Arc (Create) instead.</td></tr>
   <tr><td>Curve Network: curves do not cross</td><td>Turn on Network Check; missing crossings are drawn in red.</td></tr>
   <tr><td>A patch does not follow Live Update</td><td>It is hand-edited (the panel says so). Regenerate it; your hand edits are lost.</td></tr>
+  <tr><td>A patch faces the wrong way (dark with backface culling)</td><td>Select it and press <strong>Flip Normals</strong> (Shape). The flip is kept when the patch is rebuilt. For patches that share an edge, <strong>Align Normals</strong> turns them all to match. A new Loft, Coons or Network that touches nothing faces the viewer when it is made.</td></tr>
   <tr><td>Small round patches look faceted after To Mesh</td><td>Raise Curve Detail. For everything else raise Mesh Resolution.</td></tr>
   <tr><td>To Mesh warns <em>not manifold</em></td><td>Three or more patches share one edge (a moulding on a seam). The vertices are in the vertex group <em>non_manifold</em>.</td></tr>
   <tr><td><em>not rebuilt after undo (point count changed)</em></td><td>Select the named patches and press Regenerate.</td></tr>

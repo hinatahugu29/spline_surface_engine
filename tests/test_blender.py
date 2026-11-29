@@ -2546,6 +2546,47 @@ def run():
     me_f = bpy.context.active_object.data
     zs = [p.normal.z for p in me_f.polygons]
     assert all(z > 0 for z in zs) or all(z < 0 for z in zs), "mixed winding"
+    # ---- v0.87: Flip Normals turns a lone patch over and the recipe keeps it
+    settings = bpy.context.scene.spline_surface
+    bpy.context.scene.cursor.location = (0, 1720, 0)
+    bpy.ops.spline_surface.add_patch(shape='DOME', points_u=4, points_v=4)
+    fp = bpy.context.active_object
+    before = facing(fp)
+    select([fp])
+    assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'}
+    assert facing(fp) * before < 0, "not flipped"
+    assert json.loads(fp[spline_surface.operators.META_KEY]).get("normal_flip") is True
+    assert bpy.ops.spline_surface.regenerate() == {'FINISHED'} and facing(fp) * before < 0, "rebuild lost the flip"
+    assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'} and facing(fp) * before > 0
+    # a patch others are built from stays as it is (their edge names would move)
+    fa_before = facing(fa)
+    select([fa])
+    assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'} and facing(fa) == fa_before
+    # a hand-edited patch flips and stays hand-edited (Live Update must not overwrite it)
+    from spline_surface.recipe import hand_edited
+    fp.data.splines[0].points[5].co.z += 0.3
+    meta_fp = json.loads(fp[spline_surface.operators.META_KEY])
+    assert hand_edited(fp, meta_fp)
+    before = facing(fp)
+    select([fp])
+    assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'} and facing(fp) * before < 0
+    assert hand_edited(fp, json.loads(fp[spline_surface.operators.META_KEY])), "hand edit forgotten"
+    # new lone patches (Loft, Coons, Network) face the viewer; without a viewport nothing changes
+    from types import SimpleNamespace
+    from mathutils import Quaternion
+    from spline_surface.orienting import face_viewer
+    def view_from(q):
+        return SimpleNamespace(space_data=SimpleNamespace(type='VIEW_3D', region_3d=SimpleNamespace(view_rotation=q)))
+    above = Quaternion()                                  # looking down -Z: the viewer is at +Z
+    below = Quaternion((1, 0, 0), np.pi)                  # looking up: the viewer is at -Z
+    bpy.context.scene.cursor.location = (0, 1730, 0)
+    bpy.ops.spline_surface.add_patch(shape='PLANE', points_u=4, points_v=4)
+    vp = bpy.context.active_object
+    for q, sign in ((above, 1), (below, -1), (above, 1)):
+        face_viewer(view_from(q), [vp], settings)
+        assert -facing(vp) * sign > 0, ("does not face the viewer", sign, facing(vp))
+    assert face_viewer(SimpleNamespace(space_data=None), [vp], settings) is False
+    print("flip normals / face viewer ok")
     match_links_far_move()
     even_gap_follows()
     split_keeps_links()

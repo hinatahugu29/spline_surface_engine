@@ -106,6 +106,7 @@ Curve editing. In Edit Mode, Slide, Dissolve and Constrained Move are added
 |  | Fair | `fair` | Object | Instant | Always | Smooth the interior of the selected patches. Points pinned by seams stay, so G0/G1/G2 are kept |
 |  | Refine | `refine` | Object | Instant | Always | Add control points without changing the shape (every span is split in two). More points to shape with; seams keep their continuity but a neighbour must match the new point count to be re-matched |
 |  | Origin to Center | `origin_to_center` | Object | Instant | Always | Move the origin of the selected patches to the centre of their control points. The surface does not move; rotating and scaling then pivot around the patch, and the origin stays there when the patch is rebuilt |
+|  | Flip Normals | `flip_normals` | Object | Instant | Always | Turn the selected patches over (same surface, the other side faces out). The flip is part of the patch's recipe, so Live Update keeps it. Patches that others are built from are left as they are |
 |  | Align Normals | `align_normals` | Object | Instant | Always | Turn patches over where needed so that patches sharing an edge all face the same way (the selected patches, or all visible ones if fewer than two are selected). Patches that others are built from are left as they are |
 |  | Add Row U / Add Row V | `insert_line` | Object | Instant | Always | Add one row or column of control points to the patch, in Object or Edit Mode. Exact when the direction is a single span; otherwise the net is refitted and the shape moves slightly (the change is reported) |
 
@@ -164,4 +165,4 @@ Called from inside other tools, or shown as a button within a row of results.
 |---|---|---|
 | (none: every operator is in a panel or menu) | | |
 
-Total: 78 operators (78 in panels and menus)
+Total: 79 operators (79 in panels and menus)

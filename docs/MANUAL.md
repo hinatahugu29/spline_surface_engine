@@ -280,6 +280,7 @@ Blender のベジェ編集は、点とハンドルを1つずつ動かす作り�
 | **Control Mesh** ／ **Done** | 面の制御点をメッシュとして出し、編集モードの G/R/S で動かせるようにします。固定された点は動かしても元に戻ります。Done で制御メッシュを消します |
 | **Fair** | 面の内側をならしてうねりを取ります。固定された点と外周は動かしません |
 | **Add Row U / V** | 制御点を1行（または1列）だけ足します。**編集モードでも押せます**。Refine のように全部の区間を倍にせず、増えるのは1行だけです。その方向の制御点の数が次数と同じ（1区間）なら形は変わりません。それ以外は Blender の制約（均等なノット）のため、制御点を1つ増やして形を当て直すので、形がわずかに動き、その量（面の大きさに対する割合）が表示されます。端は動きません。足した位置は選べず、点は均等に並び直します。継ぎ目の隣の面とは点の数が合わなくなります |
+| **Flip Normals** | 選んだ面を裏返します（形は同じで、表と裏が入れ替わる）。裏返したことはレシピに残るので、Live Update や Regenerate の後も裏返ったままです。ほかの面がその面から作られている場合は裏返しません（その面の辺の名前が変わってしまうため）。代わりに作られた側を裏返すか、Align Normals を使ってください。手で直した面は、手で直した面のまま裏返ります |
 | **Align Normals** | 辺を共有する面どうしの向き（法線）をそろえます。選んだ面（2枚未満なら見えている全部の面）が対象で、アクティブな面の向きに合わせます。向きがちがう面は、MatCap で明るさがちがって見えたり（Overlays の Face Orientation で赤く出ます）、To Mesh で面の向きが混ざったりします。Bridge Edges・Corner Fill・Sweep・Flange の壁・Fillet（ブリッジとコーナー）・Fill Hole・Curve Network は、作った時点で隣の面の向きに合わせます。ほかの面の元になっている面は向きを変えられないので（使われている辺の名前が動くため）、その場合は残りの面を合わせ、向きを変えられなかった面を報告します。To Mesh も、つながる面の向きをそろえてから面を作ります |
 | **Origin to Center** | 選んだ面の原点を、制御点の中心に移します。面は動きません。以後、回転や拡大縮小は面の中心が基準になります。作り直しや Live Update をしても、原点はそのまま残ります。Add Patch で出した面の原点は、はじめから 3D カーソルの位置です |
 | **Refine** | 形を変えずに制御点を増やします（細かく直したいとき） |
@@ -403,7 +404,7 @@ Fair・Refine・Add Row をかけた面は「手で直した面」になりま�
 | boundary loop is not closed | Coons で、カーブの端どうしが離れています。Snap Ends で端をくっつけるか、Gap Tolerance を上げてください。Blender 標準の Nurbs Path を境界に使っている場合は、既定で Endpoint がオフなので角に隙間ができていることがあります（Create 欄の Line / Arc を使うとこの問題を避けられます） |
 | Live Update で付いてこない面がある | その面は「手で直した面」です。パネル上部に「not updated (hand edited)」と表示されます。Regenerate すると付いてくるようになります（手の修正は消えます） |
 | To Mesh で小さい面が粗い | 小さい丸み（フランジなど）は Curve Detail を上げてください。それ以外は Mesh Resolution は一番長い辺の分割数なので、値を上げてください |
-| 面の向き（表裏）が逆に見える | ビューポートの Overlays → Face Orientation で確認できます。表裏は、つないだ相手の面に合わせて決まります |
+| 面の向き（表裏）が逆に見える | ビューポートの Overlays → Face Orientation で確認できます。表裏は、つないだ相手の面に合わせて決まります。何にもつながっていない Loft・Coons・Curve Network の面は、作ったときに画面のこちら側を向きます。逆なら Shape 欄の **Flip Normals** で裏返せます |
 | not rebuilt after undo (point count changed): … | Ctrl+Z の後、制御点の数がレシピと合わなくなった面です。Undo の直後にデータを作り直すと Blender の Undo の記録が壊れるため、その場では作り直しません。名前の出た面を選んで Regenerate してください |
 | edges differ along their length … give both the same point count | Match Edge で付いていく面と相手の辺で、制御点の数や次数が違います（片方だけ Refine・Add Row した場合など）。両方を同じように Refine するか、Match Edge をかけ直してください |
 | No edges of … face each other（Even Gap） | 2枚のパネルの縁が、向かい合っていると見なされる距離より離れています。Panel Gap の Search を上げるか、パネルを近づけてください |

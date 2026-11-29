@@ -47,6 +47,98 @@ def face_like(ob, ref, settings):
     return True
 
 
+def facing(net):
+    """The patch's overall front direction (unnormalised), as Blender shades it: the
+    surface normal is -(d/du x d/dv), u being the net's first index."""
+    P = np.asarray(net, dtype=float)
+    n = np.zeros(3)
+    for i in range(P.shape[0] - 1):
+        for j in range(P.shape[1] - 1):
+            du = P[i + 1, j] - P[i, j] + P[i + 1, j + 1] - P[i, j + 1]
+            dv = P[i, j + 1] - P[i, j] + P[i + 1, j + 1] - P[i + 1, j]
+            n -= np.cross(du, dv)
+    return n
+
+
+def toward_viewer(context):
+    """Unit vector from the scene towards the person looking at the 3D Viewport, or None
+    when the tool runs without one (scripts, background)."""
+    space = getattr(context, "space_data", None)
+    rv3d = getattr(space, "region_3d", None) if space is not None and space.type == 'VIEW_3D' else None
+    if rv3d is None:
+        return None
+    from mathutils import Vector
+    return np.array(rv3d.view_rotation @ Vector((0.0, 0.0, 1.0)))
+
+
+def face_viewer(context, obs, settings):
+    """Turn new patches that touch nothing older over, all together, if as a group they
+    face away from the viewer (a Loft or Coons patch otherwise faces whichever way its
+    curves happen to run). Returns whether they were turned."""
+    eye = toward_viewer(context)
+    if eye is None or not obs:
+        return False
+    total = np.zeros(3)
+    for ob in obs:
+        try:
+            total += facing(world_net(ob)[0])
+        except ValueError:
+            return False
+    size = np.linalg.norm(total)
+    # edge-on to the view: leave it, the viewer cannot tell either side
+    if size < 1e-12 or abs(np.dot(total, eye)) < 0.05 * size:
+        return False
+    if np.dot(total, eye) > 0:
+        return False
+    for ob in obs:
+        turn_over(ob, settings)
+    return True
+
+
+class SS_OT_flip_normals(bpy.types.Operator):
+    bl_idname = "spline_surface.flip_normals"
+    bl_label = "Flip Normals"
+    bl_description = ("Turn the selected patches over (same surface, the other side faces out). "
+                      "The flip is part of the patch's recipe, so Live Update keeps it. Patches "
+                      "that others are built from are left as they are")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and any(o.type == 'SURFACE' for o in context.selected_objects)
+
+    def execute(self, context):
+        settings = context.scene.spline_surface
+        down = dependency_graph()
+        turned, stuck = [], []
+        for ob in [o for o in context.selected_objects if o.type == 'SURFACE']:
+            if down.get(ob.name):
+                stuck.append(ob.name)
+                continue
+            meta = json.loads(ob[META_KEY]) if META_KEY in ob else None
+            try:
+                net, orders = world_net(ob)
+            except ValueError:
+                stuck.append(ob.name)
+                continue
+            if meta is not None and hand_edited(ob, meta):
+                # keep it marked as hand-edited: flip the points only, not the recipe
+                replace_net(ob, flip_net(net), settings, orders)
+            else:
+                turn_over(ob, settings)
+            turned.append(ob.name)
+        if not turned and not stuck:
+            self.report({'ERROR'}, "Select the patches to flip")
+            return {'CANCELLED'}
+        msg = "Flipped %d patch(es)" % len(turned)
+        if stuck:
+            self.report({'WARNING'}, msg + "; left as they are (other patches are built from them, "
+                        "flip those instead or use Align Normals): " + ", ".join(stuck))
+        else:
+            self.report({'INFO'}, msg)
+        return {'FINISHED'}
+
+
 class SS_OT_align_normals(bpy.types.Operator):
     bl_idname = "spline_surface.align_normals"
     bl_label = "Align Normals"
@@ -101,4 +193,4 @@ class SS_OT_align_normals(bpy.types.Operator):
         return {'FINISHED'}
 
 
-classes = (SS_OT_align_normals,)
+classes = (SS_OT_flip_normals, SS_OT_align_normals)

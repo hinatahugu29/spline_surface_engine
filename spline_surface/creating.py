@@ -9,6 +9,7 @@ from .core.orient import flip_net, part_flips
 from .core.extend import bezier_orders
 from .core.loft import order_sections
 from . import pick
+from .orienting import face_viewer
 from .recipe import (_make_active, iso_lines, raw_meta, set_origin,
                      store_meta)
 from .rebuild import (BOUNDARY_TYPES, compute_coons, compute_loft, compute_network)
@@ -39,6 +40,7 @@ class SS_OT_coons(bpy.types.Operator):
         ob = bpy.data.objects.new("CoonsPatch", cu)
         context.collection.objects.link(ob)
         store_meta(ob, {"method": "coons", "sources": [o.name for o in sources]})
+        face_viewer(context, [ob], settings)
         for o in context.selected_objects:
             o.select_set(False)
         ob.select_set(True)
@@ -207,6 +209,7 @@ class SS_OT_loft(pick.ModalPicker, bpy.types.Operator):
         ob = bpy.data.objects.new("LoftPatch", cu)
         context.collection.objects.link(ob)
         store_meta(ob, {"method": "loft", "sources": [o.name for o in ordered], "rows": self.rows})
+        face_viewer(context, [ob], settings)
         _make_active(context, ob)
         note = "" if len(sources) <= settings.degree + 1 else \
             " - more sections than Degree+1, middle ones are approximated"
@@ -426,6 +429,7 @@ class SS_OT_curve_network(bpy.types.Operator):
             context.collection.objects.link(ob)
             store_meta(ob, dict(meta, part=part, **({"normal_flip": True} if turned else {})))
             made.append(ob)
+        face_viewer(context, made, settings)
         for o in context.selected_objects:
             o.select_set(False)
         for ob in made:

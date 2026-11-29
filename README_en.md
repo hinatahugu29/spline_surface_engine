@@ -29,7 +29,7 @@ Requires Blender 5.0 or later (tested with 5.3 on Windows; the automated tests a
 - **Body panel presets and blueprints**: start from a Hood, Roof, Door, Trunk, Bumper, Hood + Fender or Roof + Side; place side, front and top drawings at real size.
 - **It remembers how a patch was made**: move a source patch or curve and everything built from it is rebuilt (Live Update); one Ctrl+Z takes back a tool and everything it rebuilt. Match Edge links a patch to its neighbour so it keeps following it, however far it moves. Follow Arrows draws who follows whom. Mirror Group keeps the other half in step.
 - **Check the result**: seam colours (G2 green, G1 yellow, G0 red), zebra stripes, curvature comb and map, a continuity list that jumps to the worst seam, Diagnose (seams weaker than asked for, wavy patches, each with a suggested fix; mark what you meant and it stays hidden), panel gap measurement and Even Gap (even out a panel joint and keep it so).
-- **Shape it**: Soft Pull, Fair, Refine, Add Row, Cage (lattice).
+- **Shape it**: Soft Pull, Fair, Refine, Add Row, Cage (lattice). Flip Normals turns a patch over (kept through rebuilds); a new Loft, Coons or Network that touches nothing faces the viewer.
 - **Output**: To Mesh welds the patches into one gap-free mesh, mostly quads. Edges shared by three or more patches are marked in a vertex group.
 
 ## Samples
