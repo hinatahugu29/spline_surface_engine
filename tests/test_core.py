@@ -665,9 +665,10 @@ def test_fill_tube_end_cap():
         assert np.degrees(np.arccos(np.clip(cosang, 0, 1))).max() < 0.1
 
 
-def _tube_ring(quarters=4, ry=1.5, narrow=0.0):
+def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0):
     """Patches of an oval tube along +x, its open end (edge V0) at x = 0;
-    narrow > 0 rounds it in towards that end (a shoulder: curved across it)."""
+    narrow > 0 rounds it in towards that end (a shoulder: curved across it);
+    cut slants the end, saddle bends it up and down twice around."""
     from core.bezier import bernstein
     t = np.linspace(0, 1, 15)
     pinv = np.linalg.pinv(bernstein(5, t))
@@ -675,7 +676,8 @@ def _tube_ring(quarters=4, ry=1.5, narrow=0.0):
     for q in range(quarters):
         a = (q + t) * 2 * np.pi / quarters
         y, z = ry * np.cos(a), np.sin(a)
-        X = 2.0 * t[None, :] + 0 * y[:, None]
+        X = (2.0 * t[None, :] + (cut * y + saddle * np.cos(2 * a))[:, None]
+             * (1.0 - t[None, :]))
         f = 1.0 - narrow * (1.0 - t[None, :]) ** 2
         Y, Z = y[:, None] * f, z[:, None] * f
         ring.append(np.stack([pinv @ C @ pinv.T for C in (X, Y, Z)], axis=-1))
@@ -750,11 +752,14 @@ def test_fill_quad_cap():
             assert (w["inflections"], w["bumps"]) == (0, 0) or narrow, (narrow, w)
     # long ovals (2.5:1, 4:1): fair too (v0.89.4; a second curvature bump from
     # rim to middle on the outer four before)
-    for ry in (2.5, 4.0):
-        sides = [side_from_patch(P, (6, 6), 'V0') for P in _tube_ring(4, ry=ry)]
-        for net, o in fill_patches(sides, 'G2', tol=1e-3, layout='QUAD'):
+    # and slanted or saddle-shaped ends (v0.89.5; ripples along the outline
+    # before, where the tube's cross tangent changes length around it)
+    for kw in (dict(ry=2.5), dict(ry=4.0), dict(cut=0.5), dict(saddle=0.3),
+               dict(quarters=8, cut=0.8), dict(quarters=8, saddle=0.3)):
+        sides = [side_from_patch(P, (6, 6), 'V0') for P in _tube_ring(**kw)]
+        for net, o in fill_patches(sides, 'G2', tol=3e-3, layout='QUAD'):
             w = waviness(net, o)
-            assert (w["inflections"], w["bumps"]) == (0, 0), (ry, w)
+            assert (w["inflections"], w["bumps"]) == (0, 0), (kw, w)
     # an outline with real corners cannot be cut into four arcs anywhere
     poly = [side_from_patch(P, (6, 6), 'V0') for P in _ring_patches(5, tilt=0.5)]
     assert len(fill_patches(poly, 'G2', tol=1e-6, quad=True)) == 5  # star quads, as before

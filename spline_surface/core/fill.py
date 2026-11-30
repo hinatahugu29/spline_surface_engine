@@ -531,19 +531,14 @@ def _quad_cap(loop, continuity, tension, lift=None):
     axis /= max(np.linalg.norm(axis), 1e-12)
     h = (tension if lift is None else lift) if has_t else 0.0
     pole = c0 + axis * radius * h
-    if has_t:
-        L = np.linalg.norm(samples - pole, axis=1).mean()
-        T_mean = np.mean([np.linalg.norm(v, axis=1).mean() for v in tq])
-        alpha = tension * L / max(T_mean, 1e-12)
-    else:
-        alpha = 1.0
+    L = np.linalg.norm(samples - pole, axis=1).mean()   # how far the cross tangents reach
     slope = 1.0 + (np.pi / 2 - 1.0) * min(max(h, 0.0), 1.0)  # outwards at the pole
     # and bending back towards the rim there, as a sphere's top (flat there, the
     # dome's curvature would dip in its middle)
     bend = -axis * radius * max(h, 0.0) * slope ** 2
 
     def rim(theta):
-        """Boundary rows (E, alpha T, alpha^2 A) at angles theta (array)."""
+        """Boundary rows (E, a T, a^2 A) at angles theta (array), a T of length tension * L."""
         x = np.mod(theta / (np.pi / 2), 4.0)
         idx = np.minimum(x.astype(int), 3)
         out = [np.zeros((len(x), 3)) for _ in range(3)]
@@ -555,9 +550,19 @@ def _quad_cap(loop, continuity, tension, lift=None):
             rows = pieces[i][0]
             E = Bm @ rows[0]
             out[0][sel] = E
-            out[1][sel] = alpha * (Bm @ rows[1]) if has_t else c0 - E
+            if not has_t:
+                out[1][sel] = c0 - E
+                continue
+            # Every cross tangent the same length (tension * L): only its
+            # direction matters for G1/G2 (A scales with the square). Joining the
+            # sides scaled each by its own mean length, so where that length
+            # varies around the outline (a slanted cut, a saddle) it jumped at
+            # every side's end, and the jumps rippled the cap along the outline.
+            T = Bm @ rows[1]
+            a = (tension * L / np.maximum(np.linalg.norm(T, axis=1), 1e-12))[:, None]
+            out[1][sel] = a * T
             if has_a:
-                out[2][sel] = alpha * alpha * (Bm @ rows[2])
+                out[2][sel] = a * a * (Bm @ rows[2])
         return out
 
     # The rim with its ripples smoothed out (a few Fourier harmonics). The
