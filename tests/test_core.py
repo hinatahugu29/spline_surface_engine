@@ -687,6 +687,7 @@ def _unit_normals(net, o, u, v):
 
 def test_fill_quad_cap():
     """A tube end closed by five patches: no pole, G1 to the tube and inside."""
+    from core.diagnose import waviness
     from core.fill import fill_patches, side_from_patch
     for quarters in (2, 3, 4):
         ring = _tube_ring(quarters)
@@ -700,6 +701,9 @@ def test_fill_quad_cap():
             # no collapsed edge anywhere: the normal never vanishes
             _, size = _unit_normals(net, o, U, V)
             assert size.min() > 0.05 * size.mean(), quarters
+        for net, o in parts:  # fair: no S-bend or extra curvature bump (Diagnose)
+            w = waviness(net, o)
+            assert (w["inflections"], w["bumps"]) == (0, 0), (quarters, w)
         for net, o in parts[:4]:  # the outer four start on the outline: tangent to the tube
             s = np.linspace(0.02, 0.98, 30)
             v = min((np.zeros_like(s), np.ones_like(s)),  # facing may have flipped v

@@ -113,12 +113,16 @@ def _side_normal(side, t=0.5):
     return sign * np.cross(dE, basis_matrix(n, k, t)[0] @ T)
 
 
-def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first=False):
+def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first=False,
+             inside=None):
     """One patch from four loop-oriented sides (c0->c1, c1->c2, c2->c3, c3->c0).
 
     More points (min_points) keep the averaged corner zones small. With
     g1_first, tangent rows win over curvature rows where sides overlap (for
     sides whose data disagree at the corners, e.g. radial caps).
+    inside: a callable (nu, ku, nv, kv) -> net giving the inner points in place
+    of the Coons blend (the quad cap fits its dome there); the edges and the
+    rows next to them still come from the sides.
     """
     s0, s1, s2, s3 = loop
     # Coons sides: bottom c0->c1, right c1->c2, top c3->c2, left c0->c3.
@@ -142,6 +146,8 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
     net = ((1 - v) * Eb + v * Et + (1 - u) * El + u * Er
            - ((1 - u) * (1 - v) * corners[0] + u * (1 - v) * corners[1]
               + (1 - u) * v * corners[2] + u * v * corners[3]))
+    if inside is not None:
+        net[1:-1, 1:-1] = inside(nu, ku, nv, kv)[1:-1, 1:-1]
 
     if continuity != 'G0':
         width_v = np.linalg.norm(B[0] - Tp[0], axis=1).mean()
@@ -584,6 +590,17 @@ def _quad_cap(loop, continuity, tension, lift=None):
     spokes = [_fit_rows(surf(outer_map(i), zero, t), t, n_piece, k) for i in range(4)]
     inner_e = [_fit_rows(surf(inner_map, *walks[j][0]), t, n_piece, k) for j in range(4)]
 
+    def fitted(P):
+        """The net (n, n) whose surface follows F over the patch's domain map P."""
+        def inside(nu, ku, nv, kv):
+            g = np.linspace(0.0, 1.0, 3 * max(nu, nv))
+            U, V = np.meshgrid(g, g, indexing='ij')
+            S = surf(P, U.ravel(), V.ravel()).reshape(len(g), len(g), 3)
+            Pu = np.linalg.pinv(basis_matrix(nu, ku, g))
+            Pv = np.linalg.pinv(basis_matrix(nv, kv, g))
+            return np.einsum('ia,abc,jb->ijc', Pu, S, Pv)
+        return inside
+
     # Which way each outer patch faces: the loop side its outline piece lies on.
     probes = [(j, tt, basis_matrix(len(sd[0][0]), sd[1], [tt])[0] @ sd[0][0])
               for j, sd in enumerate(loop) for tt in np.linspace(0.02, 0.98, 25)]
@@ -609,14 +626,16 @@ def _quad_cap(loop, continuity, tension, lift=None):
         s2[0] = inner_e[i][::-1]
         s3[0] = spokes[i][::-1]
         quad = [out_side, (s1, k, 0.0), (s2, k, 0.0), (s3, k, 0.0)]
-        net, orders = quad_net(quad, continuity, tension, STAR_POINTS, g1_first=True)
+        net, orders = quad_net(quad, continuity, tension, STAR_POINTS, g1_first=True,
+                               inside=fitted(P))
         patches.append((net, orders, facing(i)))
     mid = []
     for j in range(4):
         s = side_rows(inner_map, j)
         s[0] = inner_e[j]
         mid.append((s, k, 0.0))
-    net, orders = quad_net(mid, continuity, tension, STAR_POINTS, g1_first=True)
+    net, orders = quad_net(mid, continuity, tension, STAR_POINTS, g1_first=True,
+                           inside=fitted(inner_map))
     patches.append((net, orders, None))  # faced like the outer ones by the caller
     return patches
 

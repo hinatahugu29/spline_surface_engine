@@ -123,7 +123,7 @@
 | Continuity を G0 にする | 平らなフタになる |
 | Zebra をオンにする | フタと筒の境目、フタの中の継ぎ目で縞が折れない。中心で縞が渦を巻いたり1点に集まったりしない |
 | To Mesh して、Radial のフタと MatCap で見比べる | Radial は中心に細い三角形が集まってつまんだようになりやすい。Quad Cap は四角いメッシュがなめらかにつながる |
-| Diagnose | フタの継ぎ目に「G1 に届いていない」が出ない（角の付近の G2 についての既知の注意は出てよい） |
+| Diagnose | フタの継ぎ目に「G1 に届いていない」が出ない。フタの面に「curvature changes sign」「extra curvature bump」が出ない（v0.88.1 で直した）。角の付近の G2 についての既知の注意は出てよい |
 | 0.87 以前に作った Radial のフタがあるファイルを開いて Regenerate | Radial のまま、形も変わらない（古いフタが勝手に Quad Cap にならない） |
 | 角のある穴（四角い穴など）で Layout を Quad Cap にする | 「Quad Cap needs a smooth outline … use Radial」と出て、何も壊れない |
 | 判断してほしいこと | ドームの膨らみ方（Tension で変わる）は自然か。Radial と比べて、どちらを既定にしたいか |
