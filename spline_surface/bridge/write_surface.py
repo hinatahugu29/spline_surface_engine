@@ -76,6 +76,8 @@ def build_surface_data(name, net, resolution=12, orders=None, origin=None):
     sp.material_index = 0
     if o is not None:
         cu["ss_origin"] = [float(x) for x in o]
+    elif "ss_origin" in cu:     # copied from a template that never got its object
+        del cu["ss_origin"]
     return cu
 
 

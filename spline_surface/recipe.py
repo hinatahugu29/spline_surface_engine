@@ -106,17 +106,6 @@ def replace_net(ob, net, settings, orders=None):
         bpy.data.curves.remove(old)
 
 
-def set_origin(ob, point):
-    """Move the object's origin to the world position `point`; the surface does not move."""
-    from mathutils import Matrix, Vector
-    M = ob.matrix_world.copy()
-    c = M.inverted() @ Vector(point)
-    for sp in ob.data.splines:
-        for p in sp.points:
-            p.co = (p.co.x - c.x, p.co.y - c.y, p.co.z - c.z, p.co.w)
-    ob.data.update_tag()
-    ob.matrix_world = M @ Matrix.Translation(c)
-    ADDON_WRITES.add(ob.name)
 
 
 def _make_active(context, ob):

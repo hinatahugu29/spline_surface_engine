@@ -63,6 +63,9 @@
 <h3>Openings (windows, lights)</h3>
 <p>The add-on does not cut holes into a patch. Instead, surround the opening with several patches: draw the panel outline and the opening outline, connect their corners with curves, and build one <strong>Coons</strong> patch per side. <strong>Project Curve</strong> lays a flat outline onto an existing surface. Round the opening's edge with <strong>Flange</strong> or <strong>Fillet</strong>.</p>
 
+<h3>Closing a tube end</h3>
+<p>Click every edge around the open end and press Enter (<strong>Fill Hole</strong>). A smooth outline is closed with a <strong>Quad Cap</strong>: a middle patch and four around it, G2 to the tube all round, with no centre point where the patches pinch together (so To Mesh gives clean quads). Tension sets how far the dome bulges; Continuity G0 gives a flat lid. An outline with a real corner, or one that mixes curves and patch edges, is filled with <strong>Radial</strong> instead (one patch per side, meeting at a centre point).</p>
+
 <h2>Checking the result</h2>
 <ol>
   <li><strong>Diagnose</strong> with nothing selected: problems worst first, each with a suggested fix. Tick the ones you meant (a deliberate crease) and they stay hidden.</li>
@@ -106,13 +109,15 @@
   <tr><td>Small round patches look faceted after To Mesh</td><td>Raise Curve Detail. For everything else raise Mesh Resolution.</td></tr>
   <tr><td>To Mesh warns <em>not manifold</em></td><td>Three or more patches share one edge (a moulding on a seam). The vertices are in the vertex group <em>non_manifold</em>.</td></tr>
   <tr><td><em>not rebuilt after undo (point count changed)</em></td><td>Select the named patches and press Regenerate.</td></tr>
+  <tr><td>Far from the world origin, a G2 seam reads G1 (files made before 0.89.1)</td><td>Press <strong>All</strong> next to <strong>Origin to Center</strong> (Shape). Each patch gets its origin at its centre and is stored precisely again; nothing moves.</td></tr>
 </table>
 
 <h2>Limits</h2>
 <ul>
   <li>No trimming (cutting holes into a patch). Build openings from separate patches.</li>
   <li>No IGES / STEP export. The output is Blender NURBS surfaces and meshes.</li>
-  <li>Fill Hole and corner patches are G1 (not G2) near their corners and centre.</li>
+  <li>Fill Hole and corner patches are G1 (not G2) near their corners and centre. The exception is a Quad Cap on a smooth outline (a tube end): G2 all round.</li>
+  <li>A Quad Cap on a very long, narrow outline (2.5 : 1 or more) can show a mild curvature bump; Diagnose points it out.</li>
   <li>Move Crossing and Fair Curves work on Bezier curves only.</li>
   <li>Supported patches: NURBS surface, Endpoint on, Cyclic off, all weights 1. Everything the add-on makes meets this.</li>
 </ul>

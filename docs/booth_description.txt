@@ -21,6 +21,7 @@ Spline Surface は、車のボディのような「どこから見ても滑ら�
   隣り合う面を、位置だけ(G0)、向きまで(G1)、曲がり具合まで(G2)そろえてつなげます。
   面を伸ばす、離れた辺の間を橋渡しする、角の隙間や穴を埋める、折れた角を丸める(フィレット)、辺から壁を立ち上げる(フランジ)など。
   穴埋め(Fill Hole)は、まっすぐ続く辺を1辺とみなして本当の角の数で埋めるので、フィレットの端の角にもひだが出ません。
+  筒の端は、真ん中の1枚と囲む4枚のドーム(Quad Cap)で塞ぎます。筒とは全周 G2 でつながり、中心で面が1点に集まらないので、メッシュにしてもつままれません。
   辺に沿って断面を運ぶ(Sweep)ときは、R キーで曲がりに合わせて断面を回せます(バンパーの上のモールなど)。
   面の辺をカーブとして複製し、次の面の境界に使うこともできます。
 
@@ -127,6 +128,9 @@ GitHub の Issues か、ご連絡で受け付けます。
 
 
 ■ 更新履歴(抜粋)
+v0.89    Fill Hole の Quad Cap が筒と全周 G2 でつながるように。新しい面の原点を面の中心に置き、原点から遠い所でも精度を保つ(古い面は Origin to Center の All で)。Split Patch の直後と作り直した後で形がずれる不具合、To Mesh で面積0の面ができる不具合を修正
+v0.88    Fill Hole に Quad Cap(筒の端を、真ん中の1枚と囲む4枚で塞ぐ。中心で面が集まらない)
+v0.87    Flip Normals(面を裏返す。作り直しても保つ)。Loft・Coons などの新しい面は視点の側を向く
 v0.83〜0.86  カーブ編集(Curves 欄):Curve Pull、Curve Points(点を足す・滑らせる・消す、カーブを引っぱる)、Constrained Move、Make G2、Refit Curve、Attach Curve Ends、Point Continuity、Two-View Curve、Curve Fillet、Offset Curve、Extend Curve
 v0.82    Seam Colors の測り方を Diagnose とそろえた。Undo とファイルの開き直しまわりの不具合を修正(Zebra をオンにして Ctrl+Z で落ちることがある、別のファイルを開くと Live Update が止まる、など)
 v0.81    Fill Hole を角ごとに分けた面どうしが、中心まで滑らかに(G1)つながるように

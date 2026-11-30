@@ -162,4 +162,4 @@
 | v0.84 | カーブ編集 B'・C：Constrained Move（点自身の向きに動かす・ハンドルの長さだけ・G2 を保つ）、Make G2、Refit Curve |
 | v0.85 | カーブ編集 D・F：Attach Curve Ends、端の吸着、Point Continuity、曲率の櫛の追従 |
 | v0.86 | カーブ編集 E：Two-View Curve、Curve Fillet、Offset Curve、Extend Curve。カーブ編集の段階表（A〜F）がすべて完了。v0.86.1：Curve Pull の専用ボタン、2点だけのカーブなど動かせる点が近くにないときに引けなかった不具合を修正（つかんだ所に点を足してから引く）。v0.86.2：点の多いカーブで Loft・Coons が極端に遅かった（16点で 39 秒）のを、境界カーブの当てはめの解き方を変えて 0.07 秒に（結果は同じ）。v0.86.3：端の点のドラッグにも軸・平面の拘束 |
-| v0.87〜v0.88 | Flip Normals、Loft などの新しい面は視点の側を向く。Fill Hole の Quad Cap（筒の端を、真ん中の1枚と囲む4枚で極なしに塞ぐ。中心の極で To Mesh の結果がつままれる問題への対策。v0.89 で筒との境目を G2 に） |
+| v0.87〜v0.89 | Flip Normals、Loft などの新しい面は視点の側を向く。Fill Hole の Quad Cap（筒の端を、真ん中の1枚と囲む4枚で極なしに塞ぐ。中心の極で To Mesh の結果がつままれる問題への対策。v0.89 で筒との境目を G2 に）。新しい面の原点を面の中心に置き、原点から遠い所の精度を保つ。Split Patch 直後のずれと To Mesh の面積0の面を修正 |
