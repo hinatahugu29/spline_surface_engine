@@ -337,8 +337,9 @@ def _corner_turn(loop):
     return out
 
 
-def _side_pieces(side, count):
-    """Cut a loop-oriented side into `count` equal parameter pieces."""
+def _side_pieces(side, count, cuts=None):
+    """Cut a loop-oriented side into `count` equal parameter pieces (or at the
+    parameters `cuts`, count + 1 of them from 0 to 1)."""
     if count <= 1:
         return [side]
     from .split import _fit_piece
@@ -350,7 +351,8 @@ def _side_pieces(side, count):
     stack = np.stack(have, axis=1)
     out = []
     for i in range(count):
-        piece, _ = _fit_piece(stack, k, i / count, (i + 1) / count, n_piece)
+        t0, t1 = (i / count, (i + 1) / count) if cuts is None else (cuts[i], cuts[i + 1])
+        piece, _ = _fit_piece(stack, k, t0, t1, n_piece)
         it = iter(piece[:, c] for c in range(piece.shape[1]))
         out.append(([next(it) if _is_rows(R) else R for R in rows], k, sign))
     return out
@@ -452,6 +454,14 @@ def _radial_patches(loop, continuity, tension, lift=None):
 QUAD_CAP_INNER = 0.5  # radius of the middle patch's corners on the cap's unit disk
 RIM_HARMONICS = 6     # the quad cap's inside follows the rim this smoothly
 RIM_BAND = 0.3        # ... and the exact rim only this far in (of the radius)
+# Joining a tube's edges into one outline, the parameter counts the turning as
+# well as the length (JOIN_BEND: a turn of 2 pi as much as the whole length),
+# so a long oval's tight ends get more control points: spread by length alone,
+# one span turned through most of a right angle there and missed the tube's end
+# (by 2e-3 of its size on a 4 : 1 oval, its normal by 1 deg: G0 in Diagnose).
+# The turning is spread over about JOIN_SMOOTH spans.
+JOIN_BEND = 1.0
+JOIN_SMOOTH = 4.0
 CORE_DEG = 5          # the dome's smooth core: a polynomial of this degree in (x, y),
 CORE_FIT_LO = 0.45    # fitted to the rough shape from this radius out,
 CORE_R0 = 0.35        # and the dome is the core alone inside this radius
@@ -494,7 +504,7 @@ def _quad_cap(loop, continuity, tension, lift=None):
     """
     joined = loop[0]
     if len(loop) > 1:
-        joined = _join_many(loop)
+        joined = _join_many(loop, bend=JOIN_BEND, closed=True)
     k = joined[1]
     # Close the outline exactly (the loop only closes within the gap tolerance):
     # F is differentiated across this point, so a gap there would read as a cliff.
@@ -513,18 +523,34 @@ def _quad_cap(loop, continuity, tension, lift=None):
             g = 0.5 * (d2 @ R + e2 @ R)
             R[2] = (g - d2[0] * R[0] - d2[1] * R[1]) / d2[2]
             R[-3] = (g - e2[-1] * R[-1] - e2[-2] * R[-2]) / e2[-3]
-    pieces = _side_pieces((rows, k, joined[2]), 4)
+    # Four arcs of equal length (the parameter also counts the bends)
+    tl = np.linspace(0.0, 1.0, 2001)
+    arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(
+        basis_matrix(n_j, k, tl) @ rows[0], axis=0), axis=1))]
+    cuts = np.interp(np.linspace(0.0, 1.0, 5) * arc[-1], arc, tl)
+    cuts[0], cuts[-1] = 0.0, 1.0
+    pieces = _side_pieces((rows, k, joined[2]), 4, cuts)
     n_piece = len(pieces[0][0][0])  # the inner edges get the same structure
     has_t = pieces[0][0][1] is not None
     has_a = has_t and pieces[0][0][2] is not None and continuity == 'G2'
 
+    t_g = np.linspace(0.0, 1.0, 401)
+
+    def even(p_, count):
+        """Parameters of a piece at `count` points evenly spaced by length (its
+        parameter also counts the bends, JOIN_BEND, so crowds the tight ones)."""
+        arc_p = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(
+            basis_matrix(n_piece, k, t_g) @ p_[0][0], axis=0), axis=1))]
+        return np.interp(np.linspace(0.0, arc_p[-1], count), arc_p, t_g)
+
     # The cap's frame and pole, as Radial makes them.
-    samples = np.concatenate([basis_matrix(n_piece, k, np.linspace(0, 1, 40)) @ p[0][0]
-                              for p in pieces])
+    # (evenly by length round the outline: else a long oval's tight ends would
+    # weigh more and lift the dome)
+    samples = np.concatenate([basis_matrix(n_piece, k, even(p, 40)) @ p[0][0] for p in pieces])
     c0 = samples.mean(axis=0)
     radius = np.linalg.norm(samples - c0, axis=1).mean()
     if has_t:
-        tq = [basis_matrix(n_piece, k, np.linspace(0, 1, 12)) @ p[0][1] for p in pieces]
+        tq = [basis_matrix(n_piece, k, even(p, 12)) @ p[0][1] for p in pieces]
         axis = np.mean([v / max(np.linalg.norm(v), 1e-12) for v in np.concatenate(tq)], axis=0)
     else:
         axis = np.zeros(3)
@@ -777,9 +803,13 @@ def _join_sides(a, b, spans=48, k=6):
     return _join_many([a, b], spans, k)
 
 
-def _join_many(sides, spans=48, k=6):
+def _join_many(sides, spans=48, k=6, bend=0.0, closed=False):
     """_join_sides for any number of consecutive sides (each starts where the
-    previous one ends). Exact at both ends and at every junction."""
+    previous one ends). Exact at both ends and at every junction.
+
+    bend > 0 gives the joined side's parameter to tight bends as well as to
+    length (see JOIN_BEND); closed: the sides run round a loop (the bend
+    where it closes counts at both ends)."""
     pieces = []
     for side in sides:
         t = np.linspace(0.0, 1.0, 60)
@@ -798,7 +828,31 @@ def _join_many(sides, spans=48, k=6):
         p = r                                          # T scales by s, A by s^2
         parts = [pc[r] * (sc * reach) ** p for pc, sc in zip(pieces, scale)]
         rows.append(np.concatenate([parts[0]] + [q[1:] for q in parts[1:]]))
-    seg = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(E, axis=0), axis=1))]
+    d = np.diff(E, axis=0)
+    ds = np.linalg.norm(d, axis=1)
+    step = ds
+    if bend > 0.0:
+        # turning between neighbouring chords, half to each, in units of the
+        # length a circle of the same perimeter turns by it (so a circle keeps
+        # its parameter)
+        u = d / np.maximum(ds, 1e-30)[:, None]
+        turn = np.arccos(np.clip((u[1:] * u[:-1]).sum(1), -1.0, 1.0))
+        turn_seg = np.r_[0.0, 0.5 * turn] + np.r_[0.5 * turn, 0.0]
+        if closed:
+            wrap = np.arccos(np.clip(u[0] @ u[-1], -1.0, 1.0))
+            turn_seg[0] += 0.5 * wrap
+            turn_seg[-1] += 0.5 * wrap
+        # spread over about a span: the sides' own curvature may jump where
+        # they meet, and a jump in the parameter's speed is one a smooth
+        # curve cannot follow
+        mid = np.cumsum(ds) - 0.5 * ds
+        gap = np.abs(mid[:, None] - mid[None])
+        if closed:
+            gap = np.minimum(gap, ds.sum() - gap)
+        wt = np.exp(-(gap / (JOIN_SMOOTH * ds.sum() / spans)) ** 2)
+        turn_seg = wt @ turn_seg / wt.sum(1) * (turn_seg.sum() / max((wt @ turn_seg / wt.sum(1)).sum(), 1e-30))
+        step = ds + bend * ds.sum() / (2 * np.pi) * turn_seg
+    seg = np.r_[0.0, np.cumsum(step)]
     t = seg / seg[-1]
     n = spans + k - 1
     Bm = basis_matrix(n, k, t)
@@ -806,13 +860,23 @@ def _join_many(sides, spans=48, k=6):
     # To Mesh welds them): least squares with those samples as constraints.
     exact = [0] + [int(i) for i in np.cumsum([len(pc[0]) - 1 for pc in pieces])]
     C = Bm[exact]
-    kkt = np.block([[2 * Bm.T @ Bm, C.T], [C, np.zeros((len(exact), len(exact)))]])
+    loose = 0
+    if closed:
+        # round the loop: the last junction is the first one, and the curve runs
+        # on through it (position, slope and bend alike), so it needs no patching
+        # up afterwards (a one-sided fit there bends differently on each side)
+        exact = exact[:-1]
+        C = np.vstack([Bm[exact]] + [basis_matrix(n, k, [1.0], o)[0] - basis_matrix(n, k, [0.0], o)[0]
+                                     for o in (0, 1, 2)])
+        loose = 3
+    m = len(C)
+    kkt = np.block([[2 * Bm.T @ Bm, C.T], [C, np.zeros((m, m))]])
     fitted = []
     for R in rows:
         if R is None:
             fitted.append(None)
             continue
-        rhs = np.vstack([2 * Bm.T @ R, R[exact]])
+        rhs = np.vstack([2 * Bm.T @ R, R[exact], np.zeros((loose, R.shape[1]))])
         sol, *_ = np.linalg.lstsq(kkt, rhs, rcond=None)
         fitted.append(sol[:n])
     return fitted, k, sides[0][2]
