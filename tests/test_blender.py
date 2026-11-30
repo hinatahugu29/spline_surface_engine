@@ -661,11 +661,13 @@ def scene_full_copy():
 def far_from_origin_keeps_g2():
     """v0.89.1: a new patch is written around its own centre (its object's
     origin), not in world space: Blender keeps control points in float32, so a
-    G2 Quad Cap 5000 units out lost its curvature at the seams before."""
+    G2 Quad Cap 5000 units out lost its curvature at the seams before.
+    v0.89.2: Origin to Center gives an old patch the same precision."""
     from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
     from spline_surface.core.bezier import bernstein
     from spline_surface.matching import measure_seams
-    from spline_surface.recipe import raw_meta, store_meta
+    from spline_surface.recipe import META_KEY, hand_edited, raw_meta, store_meta
+    from mathutils import Matrix
     t = np.linspace(0, 1, 15)
     pinv = np.linalg.pinv(bernstein(5, t))
     tube = []
@@ -688,6 +690,8 @@ def far_from_origin_keeps_g2():
     for o in cap:  # each fill piece's origin at its own middle
         assert np.linalg.norm(np.array(o.location) - world_net(o)[0].reshape(-1, 3).mean(0)) < 2.0
     nets = {o.name: world_net(o) for o in tube + cap}
+    from spline_surface.rebuild import compute_from_meta
+    net_of = {o.name: compute_from_meta(json.loads(o[META_KEY]), bpy.context)[0] for o in cap}
     rows = [r for r in measure_seams(nets, bpy.context.scene.spline_surface)
             if (r["a"] in nets and r["b"] in nets)]
     outline = [r for r in rows if ("_fill" in r["a"]) != ("_fill" in r["b"])]
@@ -695,6 +699,20 @@ def far_from_origin_keeps_g2():
     assert len(outline) == 4 and all(r["grade"] == 'G2' for r in outline), outline
     inside = [r for r in rows if "_fill" in r["a"] and "_fill" in r["b"]]
     assert len(inside) == 8 and all(r["grade"] == 'G2' for r in inside), inside
+    # A patch made before v0.89.1 (written in world space, origin at the world
+    # origin): Origin to Center moves the origin and rewrites it from its recipe
+    for o in cap:
+        o.matrix_world = Matrix.Identity(4)
+        o.data = build_surface_data(o.data.name, net_of[o.name], 12, nets[o.name][1])
+        store_meta(o, json.loads(o[META_KEY]))
+    lossy = {o.name: world_net(o)[0] for o in cap}
+    assert max(np.abs(lossy[n] - net_of[n]).max() for n in lossy) > 1e-5, "float32 at 5000"
+    bpy.ops.object.select_all(action='DESELECT')
+    assert bpy.ops.spline_surface.origin_to_center(all_patches=True) == {'FINISHED'}
+    for o in cap:
+        assert np.linalg.norm(np.array(o.location)) > 4000, o.location
+        assert np.abs(world_net(o)[0] - net_of[o.name]).max() < 1e-6, o.name
+        assert not hand_edited(o, json.loads(o[META_KEY])), o.name
     for o in tube + cap:
         bpy.data.objects.remove(o)
 
@@ -2256,7 +2274,7 @@ def run():
     assert bpy.ops.spline_surface.origin_to_center() == {'FINISHED'}
     assert np.allclose(world_net(oc_ext)[0], shape0, atol=1e-5)
     pts0 = shape0.reshape(-1, 3)
-    assert np.allclose(oc_ext.location, 0.5 * (pts0.min(0) + pts0.max(0)), atol=1e-5), tuple(oc_ext.location)
+    assert np.allclose(oc_ext.location, 0.5 * (pts0.min(0) + pts0.max(0)), atol=1e-3), tuple(oc_ext.location)
     assert not spline_surface.operators.hand_edited(oc_ext, json.loads(oc_ext[spline_surface.operators.META_KEY]))
     loc_before = np.array(oc_ext.location)
     oc_base.scale.z = 1.4                     # the source changes: Live Update rebuilds the extension

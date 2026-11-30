@@ -12,7 +12,7 @@ from .core.fair import fair_net, insert_line, refine_net
 from .ctrlpoints import pin_masks
 from .live import _write_in_place
 from .core.nurbs import eval_surface
-from .recipe import replace_net, set_origin, world_net
+from .recipe import replace_net, world_net
 
 
 def _patches(context):
@@ -145,26 +145,74 @@ class SS_OT_insert_line(bpy.types.Operator):
 class SS_OT_origin_to_center(bpy.types.Operator):
     bl_idname = "spline_surface.origin_to_center"
     bl_label = "Origin to Center"
-    bl_description = ("Move the origin of the selected patches to the centre of their control "
-                      "points. The surface does not move; rotating and scaling then pivot around "
-                      "the patch, and the origin stays there when the patch is rebuilt")
+    bl_description = ("Move the origin of the selected patches (or all) to the centre of their "
+                      "control points. The surface does not move; rotating and scaling then "
+                      "pivot around the patch, the origin stays there when the patch is rebuilt, "
+                      "and a patch far from the world origin is stored precisely (Blender keeps "
+                      "points in float32: far out, seams could read a grade too low)")
     bl_options = {'REGISTER', 'UNDO'}
+
+    all_patches: bpy.props.BoolProperty(
+        name="All Patches", default=False,
+        description="Every patch in the scene, not only the selected ones (for files made "
+                    "before v0.89.1, whose patches have their origin at the world origin)")
 
     @classmethod
     def poll(cls, context):
-        return context.mode == 'OBJECT' and bool(_patches(context))
+        return context.mode == 'OBJECT' and any(o.type == 'SURFACE' for o in context.scene.objects)
 
     def execute(self, context):
+        from mathutils import Matrix
+        from . import live
+        from .bridge.write_surface import place
+        from .graph import _meta
+        from .rebuild import compute_from_meta
+        from .recipe import hand_edited, store_meta
+        obs = ([o for o in context.scene.objects if o.type == 'SURFACE'] if self.all_patches
+               else _patches(context))
+        if not obs:
+            self.report({'WARNING'}, "Select patches, or turn on All Patches")
+            return {'CANCELLED'}
         done = 0
-        for ob in _patches(context):
-            try:
-                net, _ = world_net(ob)
-            except ValueError as e:
-                self.report({'WARNING'}, "%s: %s" % (ob.name, e))
-                continue
-            pts = net.reshape(-1, 3)
-            set_origin(ob, 0.5 * (pts.min(axis=0) + pts.max(axis=0)))
-            done += 1
+        live._state["busy"] = True
+        try:
+            for ob in obs:
+                try:
+                    net, orders = world_net(ob)
+                except ValueError as e:
+                    self.report({'WARNING'}, "%s: %s" % (ob.name, e))
+                    continue
+                meta = _meta(ob)
+                edited = meta is not None and hand_edited(ob, meta)
+                # The points as their recipe makes them (double precision) when that
+                # is the shape stored; else the stored points as they are.
+                exact = net
+                if meta is not None and not edited:
+                    try:
+                        rnet, rorders, _ = compute_from_meta(meta, context)
+                        size = max(float(np.ptp(net.reshape(-1, 3), axis=0).max()), 1e-9)
+                        # the stored points are only float32: far out that is the
+                        # bigger of the two allowances
+                        tol = max(1e-5 * max(size, 1.0), 8 * 1.2e-7 * float(np.abs(net).max()))
+                        if (rnet.shape == net.shape and tuple(rorders) == tuple(orders)
+                                and np.abs(rnet - net).max() < tol):
+                            exact = rnet
+                    except ValueError:
+                        pass
+                M = ob.matrix_world.copy()
+                c = M.inverted() @ Matrix.Translation(tuple(place(exact))).to_translation()
+                ob.matrix_world = M @ Matrix.Translation(c)
+                if not _write_in_place(ob, exact, orders):
+                    replace_net(ob, exact, context.scene.spline_surface, orders)
+                if meta is not None and not edited:
+                    store_meta(ob, meta)   # same recipe, fingerprint of the rewritten points
+                done += 1
+        finally:
+            # No rebuild of what reads them: the points moved by float32's last
+            # digit at most. The reset takes their signatures afresh, so Live
+            # Update does not take that for an edit either.
+            live._state["busy"] = False
+            live._reset()
         if not done:
             return {'CANCELLED'}
         self.report({'INFO'}, "Moved the origin of %d patch(es)" % done)

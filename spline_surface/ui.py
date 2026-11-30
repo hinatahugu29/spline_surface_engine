@@ -368,7 +368,9 @@ class SS_PT_shape(_SubPanel, bpy.types.Panel):
         row = layout.row(align=True)
         row.operator("spline_surface.fair", icon='MOD_SMOOTH')
         row.operator("spline_surface.refine", icon='MOD_SUBSURF')
-        layout.operator("spline_surface.origin_to_center", icon='OBJECT_ORIGIN')
+        row = layout.row(align=True)
+        row.operator("spline_surface.origin_to_center", icon='OBJECT_ORIGIN')
+        row.operator("spline_surface.origin_to_center", text="All").all_patches = True
         row = layout.row(align=True)
         row.operator("spline_surface.flip_normals", icon='UV_SYNC_SELECT')
         row.operator("spline_surface.align_normals", icon='NORMALS_FACE')
