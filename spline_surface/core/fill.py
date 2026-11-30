@@ -452,6 +452,9 @@ def _radial_patches(loop, continuity, tension, lift=None):
 QUAD_CAP_INNER = 0.5  # radius of the middle patch's corners on the cap's unit disk
 RIM_HARMONICS = 6     # the quad cap's inside follows the rim this smoothly
 RIM_BAND = 0.3        # ... and the exact rim only this far in (of the radius)
+CORE_DEG = 5          # the dome's smooth core: a polynomial of this degree in (x, y),
+CORE_FIT_LO = 0.45    # fitted to the rough shape from this radius out,
+CORE_R0 = 0.35        # and the dome is the core alone inside this radius
 RIM_BAND_E = 1.0 - QUAD_CAP_INNER  # ... the rim's own shape across the whole outer ring
 
 
@@ -591,9 +594,11 @@ def _quad_cap(loop, continuity, tension, lift=None):
         # s = 1 - r: f(0) = E, f'(0) = T, f''(0) = A; f(1) = pole, f'(1) = -D, f''(1) = bend
         return w[0] * E + w[1] * T + w[2] * A + w[3] * pole - w[4] * D + w[5] * bend
 
-    # The core: a cubic polynomial in (x, y) fitted to that shape on a ring, so
-    # it is smooth everywhere, the middle included.
-    powers = [(a, b) for a in range(4) for b in range(4 - a)]
+    # The core: a polynomial in (x, y) fitted to that shape on the outer ring
+    # (where the patches meet the rim's data), so it is smooth everywhere, the
+    # middle included. Quintic: a cubic could not hold a dome's even curvature
+    # (no r^4), so the blend below had more to make up.
+    powers = [(a, b) for a in range(CORE_DEG + 1) for b in range(CORE_DEG + 1 - a)]
 
     def mono(x, y, dx=0, dy=0):
         out = []
@@ -605,15 +610,18 @@ def _quad_cap(loop, continuity, tension, lift=None):
             out.append(c * x ** (a - dx) * y ** (b - dy))
         return np.stack(out, axis=1)
 
-    rr, tt = np.meshgrid(np.linspace(0.3, 0.95, 14), np.linspace(0, 2 * np.pi, 72,
+    rr, tt = np.meshgrid(np.linspace(CORE_FIT_LO, 0.95, 14), np.linspace(0, 2 * np.pi, 72,
                                                                   endpoint=False))
     xs, ys = (rr * np.cos(tt)).ravel(), (rr * np.sin(tt)).ravel()
     core, *_ = np.linalg.lstsq(mono(xs, ys), polar(xs, ys), rcond=None)
 
     def F(x, y):
         """The dome: the core, bent onto the rim's (E, T, A) by quintic Hermite
-        weights in s = 1 - r. Those weights and their first two derivatives vanish
-        at the middle, so there F is the core (smooth, no pole)."""
+        weights in s = 1 - r over the ring CORE_R0 < r < 1. Those weights and
+        their first two derivatives vanish at its inner edge, so inside it F is
+        the core alone (smooth, no pole). Run to the middle, the blend grew like
+        r^3 there, a curvature growing like |r| with the angle: a V-shaped dip
+        in the middle patch's curvature at the centre (on ovals)."""
         r = np.maximum(np.hypot(x, y), 1e-12)
         theta = np.arctan2(y, x)
         E, T, A = rim_smooth(theta)
@@ -624,10 +632,12 @@ def _quad_cap(loop, continuity, tension, lift=None):
         Qrr = (c[:, None] ** 2 * (mono(c, s_, 2, 0) @ core)          # and its bend
                + 2 * (c * s_)[:, None] * (mono(c, s_, 1, 1) @ core)
                + s_[:, None] ** 2 * (mono(c, s_, 0, 2) @ core))
-        w = _hermite5((1.0 - r)[:, None])
+        span = 1.0 - CORE_R0
+        w = _hermite5(np.minimum((1.0 - r) / span, 1.0)[:, None])
         # d/ds = -d/dr: the core's own (value, s-slope, s-bend) on the rim are
         # (Q1, -Qr, Qrr); the weights blend in the difference to the rim's.
-        out = mono(x, y) @ core + w[0] * (E - Q1) + w[1] * (T + Qr) + w[2] * (A - Qrr)
+        out = (mono(x, y) @ core + w[0] * (E - Q1) + span * w[1] * (T + Qr)
+               + span * span * w[2] * (A - Qrr))
         # The ripples: the exact rim's difference to the smooth one, as a Taylor
         # jet in s whose slope and bend terms fade out within RIM_BAND (weights 1
         # with zero slope and bend at the rim, so the rim's jet stays exact).

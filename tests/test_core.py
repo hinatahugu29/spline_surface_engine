@@ -747,9 +747,18 @@ def test_fill_quad_cap():
             rev = np.abs(cap[::-1] - tube).max() < np.abs(cap - tube).max()
             m = measure(net, P, e, 'V0', rev, o, (6, 6))
             assert grade(m, gap_rel=1e-3) == 'G2', (narrow, m)
-        for net, o in parts:
+        for net, o in parts:  # the shoulder too (v0.89.6: a dip in its middle before)
             w = waviness(net, o)
-            assert (w["inflections"], w["bumps"]) == (0, 0) or narrow, (narrow, w)
+            assert (w["inflections"], w["bumps"]) == (0, 0), (narrow, w)
+    # the middle patch's curvature runs evenly through the centre: no V-shaped
+    # dip there (v0.89.6; 21-27% below the rest of the line before)
+    from core.diagnose import _normal_curvature
+    for kw in (dict(), dict(ry=2.5), dict(ry=4.0), dict(narrow=0.3), dict(ry=1.0)):
+        sides = [side_from_patch(P, (6, 6), 'V0') for P in _tube_ring(**kw)]
+        net, o = fill_patches(sides, 'G2', tol=1e-3, layout='QUAD')[4]
+        for along in 'UV':
+            K = np.abs(_normal_curvature(net, o, along, 7, 48)[3])
+            assert K.max() < 1.1 * K.min(), (kw, along, K.min(), K.max())
     # long ovals (2.5:1, 4:1): fair too (v0.89.4; a second curvature bump from
     # rim to middle on the outer four before)
     # and slanted or saddle-shaped ends (v0.89.5; ripples along the outline
