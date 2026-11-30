@@ -331,7 +331,20 @@ class SS_OT_split_patch(pick.ModalPicker, bpy.types.Operator):
                  else context.collection).objects.link(mob)
                 store_meta(mob, meta)
             context.view_layer.update()
+            # The pieces themselves as their new recipes make them: a carried Even
+            # Gap or Match evens a shorter edge closer than it did the whole one
+            # (the body sample's side piece: 3.8-4.2 mm -> 4.0), so the first
+            # rebuild moved them (and what follows them) after the split. The
+            # piece with links of its own first, then the one that follows it.
+            rebuilt = []
+            if follower is not None:
+                lead, foll = (piece, source) if follower == 0 else (source, piece)
+                for ob in (lead, foll):
+                    status, why = live.rebuild(ob, context)
+                    if status != "ok":
+                        rebuilt.append("%s (%s)" % (ob.name, why))
             result = live.update_chain([source.name, piece.name], context)
+            result["error"] = rebuilt + result["error"]
         finally:
             live._state["busy"] = False
             live._reset()

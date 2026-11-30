@@ -221,6 +221,24 @@ def even_gap_follows():
     assert door_ob.name in res["ok"], res
     gp, st = joint()
     assert np.abs(gp - 0.01).max() < 1.5e-3 and st.max() < 1.5e-3, (gp, st)
+    # v0.89.3: split across the gapped edge, the pieces come out as their
+    # recipes make them: a rebuild right after moves nothing (it used to even
+    # each shorter piece again, and what followed it moved with it)
+    before = {o.name for o in bpy.data.objects}
+    select([door_ob])
+    assert bpy.ops.spline_surface.split_patch(source=door_ob.name, direction='U', t=0.5) \
+        == {'FINISHED'}
+    half = next(o for o in bpy.data.objects if o.name not in before)
+    assert "gap" in json.loads(half[META_KEY]) and "gap" in json.loads(door_ob[META_KEY])
+    nets = {o.name: world_net(o)[0] for o in (door_ob, half)}
+    for o in (door_ob, half):
+        assert live_mod.rebuild(o, ctx)[0] == "ok"
+    moved = max(np.abs(world_net(o)[0] - nets[o.name]).max() for o in (door_ob, half))
+    print("split across an even gap: a rebuild moves the pieces %.3g" % moved)
+    assert moved < 1e-6, moved
+    bpy.data.objects.remove(half)
+    select([door_ob, ref])
+    ctx.view_layer.objects.active = door_ob
     assert bpy.ops.spline_surface.even_gap(remove=True) == {'FINISHED'}
     assert "gap" not in json.loads(door_ob[META_KEY])
     print("even gap: %.4g-%.4g after the neighbour moved" % (gp.min(), gp.max()))
@@ -715,6 +733,28 @@ def far_from_origin_keeps_g2():
         assert not hand_edited(o, json.loads(o[META_KEY])), o.name
     for o in tube + cap:
         bpy.data.objects.remove(o)
+
+
+def split_ngons_no_slivers():
+    """v0.89.3: To Mesh cuts a stitched n-gon without splitting off a face of
+    collinear vertices (several stitched vertices in a row on one side: the
+    body sample's front corner made one of area 0)."""
+    import bmesh
+    from spline_surface.tomesh import _split_ngons
+    ring = [(-1.0, 1.399999976158142, -0.1084214374423027),      # the sample's face, exactly
+            (-1.0000009536743164, 1.399999976158142, -0.11646027117967606),
+            (-1.0000003576278687, 1.399999976158142, -0.13902141153812408),
+            (-1.0000001192092896, 1.399999976158142, -0.1615825742483139),
+            (-1.0, 1.399999976158142, -0.16436123847961426),
+            (-1.0034873485565186, 1.3416666984558105, -0.1579723358154297),
+            (-1.0026532411575317, 1.3416666984558105, -0.10203254222869873)]
+    bm = bmesh.new()
+    bm.faces.new([bm.verts.new(p) for p in ring])
+    _split_ngons(bm)
+    areas = [f.calc_area() for f in bm.faces]
+    assert all(len(f.verts) <= 4 for f in bm.faces)
+    assert min(areas) > 1e-6, areas
+    bm.free()
 
 
 def recipe_registry():
@@ -2658,6 +2698,7 @@ def run():
     curve_marks_and_panel()
     curve_making_ops()
     far_from_origin_keeps_g2()
+    split_ngons_no_slivers()
     scene_full_copy()           # last: switches the context scene
     spline_surface.unregister()
     print("ALL OK")

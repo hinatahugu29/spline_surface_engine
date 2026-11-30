@@ -57,7 +57,28 @@ def _split_ngons(bm):
             cosang = a.dot(b) / max(a.length * b.length, 1e-30)    # -1 for a straight corner
             if cosang < best:
                 best, best_i = cosang, i
-        j = (best_i + n // 2) % n
+        # The far corner nearest the opposite one whose cut leaves both parts
+        # some area: with several stitched vertices in a row, the opposite corner
+        # can sit on that same straight side, and the cut then splits off a face
+        # of collinear vertices (area 0: To Mesh made one on the body sample).
+        pts = [lp.vert.co for lp in loops]
+
+        def area(idx):
+            s = pts[idx[-1]].cross(pts[idx[0]])
+            for a, b in zip(idx, idx[1:]):
+                s = s + pts[a].cross(pts[b])
+            return 0.5 * s.length
+        whole = max(area(list(range(n))), 1e-30)
+        j = None
+        for k in sorted(range(2, n - 1), key=lambda k: abs(k - n // 2)):
+            jj = (best_i + k) % n
+            one = [(best_i + s) % n for s in range(k + 1)]
+            two = [(best_i + k + s) % n for s in range(n - k + 1)]
+            if min(area(one), area(two)) > 1e-4 * whole:   # (float32 noise: ~1e-6)
+                j = jj
+                break
+        if j is None:
+            j = (best_i + n // 2) % n
         try:
             bmesh.utils.face_split(face, loops[best_i].vert, loops[j].vert)
         except (ValueError, RuntimeError):
