@@ -665,8 +665,9 @@ def test_fill_tube_end_cap():
         assert np.degrees(np.arccos(np.clip(cosang, 0, 1))).max() < 0.1
 
 
-def _tube_ring(quarters=4, ry=1.5):
-    """Patches of an oval tube along +x, its open end (edge V0) at x = 0."""
+def _tube_ring(quarters=4, ry=1.5, narrow=0.0):
+    """Patches of an oval tube along +x, its open end (edge V0) at x = 0;
+    narrow > 0 rounds it in towards that end (a shoulder: curved across it)."""
     from core.bezier import bernstein
     t = np.linspace(0, 1, 15)
     pinv = np.linalg.pinv(bernstein(5, t))
@@ -675,7 +676,8 @@ def _tube_ring(quarters=4, ry=1.5):
         a = (q + t) * 2 * np.pi / quarters
         y, z = ry * np.cos(a), np.sin(a)
         X = 2.0 * t[None, :] + 0 * y[:, None]
-        Y, Z = y[:, None] + 0 * X, z[:, None] + 0 * X
+        f = 1.0 - narrow * (1.0 - t[None, :]) ** 2
+        Y, Z = y[:, None] * f, z[:, None] * f
         ring.append(np.stack([pinv @ C @ pinv.T for C in (X, Y, Z)], axis=-1))
     return ring
 
@@ -686,7 +688,7 @@ def _unit_normals(net, o, u, v):
 
 
 def test_fill_quad_cap():
-    """A tube end closed by five patches: no pole, G1 to the tube and inside."""
+    """A tube end closed by five patches: no pole, G2 to the tube, G1 inside."""
     from core.diagnose import waviness
     from core.fill import fill_patches, side_from_patch
     for quarters in (2, 3, 4):
@@ -726,6 +728,26 @@ def test_fill_quad_cap():
         assert worst < (0.4 if quarters == 2 else 0.2), (quarters, worst)
         lid = fill_patches(sides, 'G0', tol=1e-3, layout='QUAD')  # flat lid
         assert max(np.abs(nurbs.eval_points(n, o, U, V)[:, 0]).max() for n, o in lid) < 1e-6
+    # G2 to the tube, all along the outline: also where it bends across the seam
+    for narrow in (0.0, 0.3):
+        ring = _tube_ring(4, narrow=narrow)
+        sides = [side_from_patch(P, (6, 6), 'V0') for P in ring]
+        parts = fill_patches(sides, 'G2', tol=1e-3, layout='QUAD')
+        s = np.linspace(0.0, 1.0, 9)
+        walk = {'V0': (s, 0 * s), 'V1': (s, 0 * s + 1), 'U0': (0 * s, s), 'U1': (0 * s + 1, s)}
+        for P in ring:  # the four arcs fall on the tube's four quarters here
+            tube = nurbs.eval_points(P, (6, 6), s, 0 * s)
+            def off(c):  # how far a cap edge is from this quarter's end (either way)
+                cap = nurbs.eval_points(c[0], c[1], *walk[c[2]])
+                return min(np.abs(cap - tube).max(), np.abs(cap[::-1] - tube).max())
+            net, o, e = min(((n, o, e) for n, o in parts[:4] for e in walk), key=off)
+            cap = nurbs.eval_points(net, o, *walk[e])
+            rev = np.abs(cap[::-1] - tube).max() < np.abs(cap - tube).max()
+            m = measure(net, P, e, 'V0', rev, o, (6, 6))
+            assert grade(m, gap_rel=1e-3) == 'G2', (narrow, m)
+        for net, o in parts:
+            w = waviness(net, o)
+            assert (w["inflections"], w["bumps"]) == (0, 0) or narrow, (narrow, w)
     # an outline with real corners cannot be cut into four arcs anywhere
     poly = [side_from_patch(P, (6, 6), 'V0') for P in _ring_patches(5, tilt=0.5)]
     assert len(fill_patches(poly, 'G2', tol=1e-6, quad=True)) == 5  # star quads, as before

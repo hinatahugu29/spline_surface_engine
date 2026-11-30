@@ -450,6 +450,8 @@ def _radial_patches(loop, continuity, tension, lift=None):
 
 
 QUAD_CAP_INNER = 0.5  # radius of the middle patch's corners on the cap's unit disk
+RIM_HARMONICS = 6     # the quad cap's inside follows the rim this smoothly
+RIM_BAND = 0.3        # ... and the exact rim only this far in (of the radius)
 
 
 def _hermite5(s):
@@ -492,10 +494,21 @@ def _quad_cap(loop, continuity, tension, lift=None):
     k = joined[1]
     # Close the outline exactly (the loop only closes within the gap tolerance):
     # F is differentiated across this point, so a gap there would read as a cliff.
+    # Its first and second derivatives too, so the rim runs smoothly through
+    # its start: a jump there shows as a curvature jump against the tube (G2).
     rows = [R.copy() if _is_rows(R) else R for R in joined[0]]
+    n_j = len(rows[0])
+    d1, e1 = basis_matrix(n_j, k, [0.0], 1)[0], basis_matrix(n_j, k, [1.0], 1)[0]
+    d2, e2 = basis_matrix(n_j, k, [0.0], 2)[0], basis_matrix(n_j, k, [1.0], 2)[0]
     for R in rows[:3]:
         if _is_rows(R):
             R[0] = R[-1] = 0.5 * (R[0] + R[-1])
+            g = 0.5 * (d1 @ R + e1 @ R)
+            R[1] = (g - d1[0] * R[0]) / d1[1]
+            R[-2] = (g - e1[-1] * R[-1]) / e1[-2]
+            g = 0.5 * (d2 @ R + e2 @ R)
+            R[2] = (g - d2[0] * R[0] - d2[1] * R[1]) / d2[2]
+            R[-3] = (g - e2[-1] * R[-1] - e2[-2] * R[-2]) / e2[-3]
     pieces = _side_pieces((rows, k, joined[2]), 4)
     n_piece = len(pieces[0][0][0])  # the inner edges get the same structure
     has_t = pieces[0][0][1] is not None
@@ -524,6 +537,9 @@ def _quad_cap(loop, continuity, tension, lift=None):
     else:
         alpha = 1.0
     slope = 1.0 + (np.pi / 2 - 1.0) * min(max(h, 0.0), 1.0)  # outwards at the pole
+    # and bending back towards the rim there, as a sphere's top (flat there, the
+    # dome's curvature would dip in its middle)
+    bend = -axis * radius * max(h, 0.0) * slope ** 2
 
     def rim(theta):
         """Boundary rows (E, alpha T, alpha^2 A) at angles theta (array)."""
@@ -543,15 +559,76 @@ def _quad_cap(loop, continuity, tension, lift=None):
                 out[2][sel] = alpha * alpha * (Bm @ rows[2])
         return out
 
-    def F(x, y):
-        """The dome at disk points (x, y) (0 < r): quintic Hermite from rim to pole."""
+    # The rim with its ripples smoothed out (a few Fourier harmonics). The
+    # neighbours' data ripple a little where their own patches meet, and carried
+    # inwards those ripples bend the cap (curvature grows with their frequency
+    # squared): inside, F follows this smooth rim, and the exact one only in a
+    # band along the outline (where it must, for G2).
+    th_s = np.linspace(0.0, 2 * np.pi, 256, endpoint=False)
+    spectra = [np.fft.rfft(R, axis=0)[:RIM_HARMONICS + 1] / len(th_s) for R in rim(th_s)]
+
+    def rim_smooth(theta):
+        m = np.arange(RIM_HARMONICS + 1)
+        ph = np.exp(1j * np.outer(theta, m))
+        ph[:, 1:] *= 2.0
+        return [np.real(ph @ C) for C in spectra]
+
+    def polar(x, y):
+        """The dome's rough shape (0 < r): quintic Hermite from rim to pole. Only
+        a cone at the pole unless the rim is a circle, so it is only sampled away
+        from there, for the smooth core below."""
         r = np.hypot(x, y)
-        E, T, A = rim(np.arctan2(y, x))
+        E, T, A = rim_smooth(np.arctan2(y, x))
         d = E - c0
         D = slope * (d - (d @ axis)[:, None] * axis)  # outward slope at the pole
         w = _hermite5((1.0 - r)[:, None])
-        # s = 1 - r: f(0) = E, f'(0) = T, f''(0) = A; f(1) = pole, f'(1) = -D, f''(1) = 0
-        return w[0] * E + w[1] * T + w[2] * A + w[3] * pole - w[4] * D
+        # s = 1 - r: f(0) = E, f'(0) = T, f''(0) = A; f(1) = pole, f'(1) = -D, f''(1) = bend
+        return w[0] * E + w[1] * T + w[2] * A + w[3] * pole - w[4] * D + w[5] * bend
+
+    # The core: a cubic polynomial in (x, y) fitted to that shape on a ring, so
+    # it is smooth everywhere, the middle included.
+    powers = [(a, b) for a in range(4) for b in range(4 - a)]
+
+    def mono(x, y, dx=0, dy=0):
+        out = []
+        for a, b in powers:
+            if a < dx or b < dy:
+                out.append(np.zeros_like(x))
+                continue
+            c = np.prod(range(a - dx + 1, a + 1)) * np.prod(range(b - dy + 1, b + 1))
+            out.append(c * x ** (a - dx) * y ** (b - dy))
+        return np.stack(out, axis=1)
+
+    rr, tt = np.meshgrid(np.linspace(0.3, 0.95, 14), np.linspace(0, 2 * np.pi, 72,
+                                                                  endpoint=False))
+    xs, ys = (rr * np.cos(tt)).ravel(), (rr * np.sin(tt)).ravel()
+    core, *_ = np.linalg.lstsq(mono(xs, ys), polar(xs, ys), rcond=None)
+
+    def F(x, y):
+        """The dome: the core, bent onto the rim's (E, T, A) by quintic Hermite
+        weights in s = 1 - r. Those weights and their first two derivatives vanish
+        at the middle, so there F is the core (smooth, no pole)."""
+        r = np.maximum(np.hypot(x, y), 1e-12)
+        theta = np.arctan2(y, x)
+        E, T, A = rim_smooth(theta)
+        c, s_ = x / r, y / r
+        Q1 = mono(c, s_) @ core                                    # core on the rim,
+        Qr = (c[:, None] * (mono(c, s_, 1, 0) @ core)               # its slope
+              + s_[:, None] * (mono(c, s_, 0, 1) @ core))
+        Qrr = (c[:, None] ** 2 * (mono(c, s_, 2, 0) @ core)          # and its bend
+               + 2 * (c * s_)[:, None] * (mono(c, s_, 1, 1) @ core)
+               + s_[:, None] ** 2 * (mono(c, s_, 0, 2) @ core))
+        w = _hermite5((1.0 - r)[:, None])
+        # d/ds = -d/dr: the core's own (value, s-slope, s-bend) on the rim are
+        # (Q1, -Qr, Qrr); the weights blend in the difference to the rim's.
+        out = mono(x, y) @ core + w[0] * (E - Q1) + w[1] * (T + Qr) + w[2] * (A - Qrr)
+        # The ripples: the exact rim's difference to the smooth one, as a Taylor
+        # jet in s that fades out within RIM_BAND (weight 1 with zero slope and
+        # bend at the rim, so the rim's jet stays exact).
+        s = (1.0 - r)[:, None]
+        Ex, Tx, Ax = rim(theta)
+        g = _hermite5(np.clip(s / RIM_BAND, 0.0, 1.0))[0]
+        return out + g * ((Ex - E) + s * (Tx - T) + 0.5 * s * s * (Ax - A))
 
     rho = QUAD_CAP_INNER
     ang = np.arange(4) * np.pi / 2
@@ -616,9 +693,13 @@ def _quad_cap(loop, continuity, tension, lift=None):
     for i in range(4):
         P = outer_map(i)
         E, T, A = pieces[i][0][:3]
-        if has_t:  # F's cross tangent at the rim is alpha T over a radius of 1 - rho
-            out_side = ([E, alpha * T, alpha * alpha * A if has_a else None, 1.0 - rho],
-                        k, 0.0)
+        if has_t:  # the patch's own cross derivatives of F at the rim
+            u, v = walks[0][0]
+            e2 = 1e-4
+            Sp, S0, Sm = surf(P, u, v + e2), surf(P, u, v), surf(P, u, v - e2)
+            Tv = _fit_rows((Sp - Sm) / (2 * e2), t, n_piece, k)
+            Av = _fit_rows((Sp - 2 * S0 + Sm) / (e2 * e2), t, n_piece, k) if has_a else None
+            out_side = ([E, Tv, Av, 1.0], k, 0.0)
         else:
             out_side = ([E, None, None], k, 0.0)
         s1, s2, s3 = (side_rows(P, j) for j in (1, 2, 3))
