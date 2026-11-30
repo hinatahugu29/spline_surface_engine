@@ -452,6 +452,7 @@ def _radial_patches(loop, continuity, tension, lift=None):
 QUAD_CAP_INNER = 0.5  # radius of the middle patch's corners on the cap's unit disk
 RIM_HARMONICS = 6     # the quad cap's inside follows the rim this smoothly
 RIM_BAND = 0.3        # ... and the exact rim only this far in (of the radius)
+RIM_BAND_E = 1.0 - QUAD_CAP_INNER  # ... the rim's own shape across the whole outer ring
 
 
 def _hermite5(s):
@@ -623,12 +624,18 @@ def _quad_cap(loop, continuity, tension, lift=None):
         # (Q1, -Qr, Qrr); the weights blend in the difference to the rim's.
         out = mono(x, y) @ core + w[0] * (E - Q1) + w[1] * (T + Qr) + w[2] * (A - Qrr)
         # The ripples: the exact rim's difference to the smooth one, as a Taylor
-        # jet in s that fades out within RIM_BAND (weight 1 with zero slope and
-        # bend at the rim, so the rim's jet stays exact).
+        # jet in s whose slope and bend terms fade out within RIM_BAND (weights 1
+        # with zero slope and bend at the rim, so the rim's jet stays exact).
         s = (1.0 - r)[:, None]
         Ex, Tx, Ax = rim(theta)
         g = _hermite5(np.clip(s / RIM_BAND, 0.0, 1.0))[0]
-        return out + g * ((Ex - E) + s * (Tx - T) + 0.5 * s * s * (Ax - A))
+        # The outline itself fades in over the whole outer ring: on a long oval
+        # the smooth rim misses its tight ends by a lot, and squeezed into the
+        # narrow band that difference bent the outer patches (a second
+        # curvature bump from rim to middle). Not further in: the middle patch
+        # cannot follow such tight ends (its seams then broke 1-4 deg).
+        gE = _hermite5(np.clip(s / RIM_BAND_E, 0.0, 1.0))[0]
+        return out + gE * (Ex - E) + g * (s * (Tx - T) + 0.5 * s * s * (Ax - A))
 
     rho = QUAD_CAP_INNER
     ang = np.arange(4) * np.pi / 2

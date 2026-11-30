@@ -748,6 +748,13 @@ def test_fill_quad_cap():
         for net, o in parts:
             w = waviness(net, o)
             assert (w["inflections"], w["bumps"]) == (0, 0) or narrow, (narrow, w)
+    # long ovals (2.5:1, 4:1): fair too (v0.89.4; a second curvature bump from
+    # rim to middle on the outer four before)
+    for ry in (2.5, 4.0):
+        sides = [side_from_patch(P, (6, 6), 'V0') for P in _tube_ring(4, ry=ry)]
+        for net, o in fill_patches(sides, 'G2', tol=1e-3, layout='QUAD'):
+            w = waviness(net, o)
+            assert (w["inflections"], w["bumps"]) == (0, 0), (ry, w)
     # an outline with real corners cannot be cut into four arcs anywhere
     poly = [side_from_patch(P, (6, 6), 'V0') for P in _ring_patches(5, tilt=0.5)]
     assert len(fill_patches(poly, 'G2', tol=1e-6, quad=True)) == 5  # star quads, as before
