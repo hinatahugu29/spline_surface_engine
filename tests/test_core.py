@@ -665,6 +665,73 @@ def test_fill_tube_end_cap():
         assert np.degrees(np.arccos(np.clip(cosang, 0, 1))).max() < 0.1
 
 
+def _tube_ring(quarters=4, ry=1.5):
+    """Patches of an oval tube along +x, its open end (edge V0) at x = 0."""
+    from core.bezier import bernstein
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    ring = []
+    for q in range(quarters):
+        a = (q + t) * 2 * np.pi / quarters
+        y, z = ry * np.cos(a), np.sin(a)
+        X = 2.0 * t[None, :] + 0 * y[:, None]
+        Y, Z = y[:, None] + 0 * X, z[:, None] + 0 * X
+        ring.append(np.stack([pinv @ C @ pinv.T for C in (X, Y, Z)], axis=-1))
+    return ring
+
+
+def _unit_normals(net, o, u, v):
+    n = np.cross(nurbs.eval_points(net, o, u, v, 1, 0), nurbs.eval_points(net, o, u, v, 0, 1))
+    return n / np.linalg.norm(n, axis=1)[:, None], np.linalg.norm(n, axis=1)
+
+
+def test_fill_quad_cap():
+    """A tube end closed by five patches: no pole, G1 to the tube and inside."""
+    from core.fill import fill_patches, side_from_patch
+    for quarters in (2, 3, 4):
+        ring = _tube_ring(quarters)
+        sides = [side_from_patch(P, (6, 6), 'V0') for P in ring]
+        radial = fill_patches(sides, 'G2', tol=1e-3)            # recipes made before
+        parts = fill_patches(sides, 'G2', tol=1e-3, quad=True)  # new fills pick it
+        assert len(radial) != 5 and len(parts) == 5, (quarters, len(radial), len(parts))
+        g = np.linspace(0.0, 1.0, 21)
+        U, V = [a.ravel() for a in np.meshgrid(g, g, indexing='ij')]
+        for net, o in parts:
+            # no collapsed edge anywhere: the normal never vanishes
+            _, size = _unit_normals(net, o, U, V)
+            assert size.min() > 0.05 * size.mean(), quarters
+        for net, o in parts[:4]:  # the outer four start on the outline: tangent to the tube
+            s = np.linspace(0.02, 0.98, 30)
+            v = min((np.zeros_like(s), np.ones_like(s)),  # facing may have flipped v
+                    key=lambda v: np.abs(nurbs.eval_points(net, o, s, v)[:, 0]).max())
+            n, _ = _unit_normals(net, o, s, v)
+            # (0.1 deg next to the two-patch tube's own 0.35 deg kink)
+            limit = 0.15 if quarters == 2 else 0.1
+            assert np.degrees(np.arcsin(np.abs(n[:, 0]).max())) < limit, quarters
+        assert min(nurbs.eval_points(n, o, [0.5], [0.5])[0][0] for n, o in parts) < -0.3
+        worst = 0.0
+        for a in range(5):
+            for b in range(a):
+                (A, oa), (B, ob_) = parts[a], parts[b]
+                sh = find_shared_edge(A, B, 1e-6, oa, ob_)
+                if sh is not None:
+                    m = measure(A, B, *sh[:3], oa, ob_)
+                    assert m["gap"] < 1e-9, (quarters, a, b, m)
+                    worst = max(worst, m["angle"])
+        # the two-patch tube itself has a 0.35 deg kink where its halves meet
+        assert worst < (0.4 if quarters == 2 else 0.2), (quarters, worst)
+        lid = fill_patches(sides, 'G0', tol=1e-3, layout='QUAD')  # flat lid
+        assert max(np.abs(nurbs.eval_points(n, o, U, V)[:, 0]).max() for n, o in lid) < 1e-6
+    # an outline with real corners cannot be cut into four arcs anywhere
+    poly = [side_from_patch(P, (6, 6), 'V0') for P in _ring_patches(5, tilt=0.5)]
+    assert len(fill_patches(poly, 'G2', tol=1e-6, quad=True)) == 5  # star quads, as before
+    try:
+        fill_patches(poly, 'G2', tol=1e-6, layout='QUAD')
+        raise AssertionError("Quad Cap accepted a cornered outline")
+    except ValueError as e:
+        assert "smooth outline" in str(e)
+
+
 def test_falloff_field():
     from core.linked import falloff_field
     src = np.array([[0, 0, 0], [1, 0, 0]], float)

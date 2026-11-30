@@ -443,7 +443,198 @@ def _radial_patches(loop, continuity, tension, lift=None):
     return patches
 
 
+QUAD_CAP_INNER = 0.5  # radius of the middle patch's corners on the cap's unit disk
+
+
+def _hermite5(s):
+    """Quintic Hermite basis at s: weights of (f0, f0', f0'', f1, f1', f1'')."""
+    s2, s3, s4, s5 = s * s, s ** 3, s ** 4, s ** 5
+    return (1 - 10 * s3 + 15 * s4 - 6 * s5, s - 6 * s3 + 8 * s4 - 3 * s5,
+            0.5 * s2 - 1.5 * s3 + 1.5 * s4 - 0.5 * s5, 10 * s3 - 15 * s4 + 6 * s5,
+            -4 * s3 + 7 * s4 - 3 * s5, 0.5 * s3 - s4 + 0.5 * s5)
+
+
+def _fit_rows(samples, t, n, k):
+    """Least-squares B-spline rows through samples at t, exact at both ends."""
+    Bm = basis_matrix(n, k, t)
+    exact = [0, len(t) - 1]
+    C = Bm[exact]
+    kkt = np.block([[2 * Bm.T @ Bm, C.T], [C, np.zeros((2, 2))]])
+    sol, *_ = np.linalg.lstsq(kkt, np.vstack([2 * Bm.T @ samples, samples[exact]]),
+                              rcond=None)
+    return sol[:n]
+
+
+def _quad_cap(loop, continuity, tension, lift=None):
+    """Five patches closing a smooth outline without a pole: one in the middle
+    and four around it (the layout of a quad-meshed sphere's cap).
+
+    The outline is cut into four equal arcs. A smooth "dome" F over the unit
+    disk carries the edges between the five patches: on the rim it is the
+    boundary with its neighbours' cross tangent (and curvature), towards the
+    middle it runs into a pole over the outline's centre (as Radial's), along
+    a quintic Hermite in the radius. F is only evaluated on the spokes (rim to
+    the middle patch's corners) and the middle patch's edges, never at the
+    pole itself, so the pole's polar singularity never reaches a patch. Every
+    inner edge takes its position and cross tangents from F, so neighbours
+    meet with G1 (corners included: one smooth F gives them all one tangent
+    plane); the outline keeps the requested continuity.
+    """
+    joined = loop[0]
+    if len(loop) > 1:
+        joined = _join_many(loop)
+    k = joined[1]
+    # Close the outline exactly (the loop only closes within the gap tolerance):
+    # F is differentiated across this point, so a gap there would read as a cliff.
+    rows = [R.copy() if _is_rows(R) else R for R in joined[0]]
+    for R in rows[:3]:
+        if _is_rows(R):
+            R[0] = R[-1] = 0.5 * (R[0] + R[-1])
+    pieces = _side_pieces((rows, k, joined[2]), 4)
+    n_piece = len(pieces[0][0][0])  # the inner edges get the same structure
+    has_t = pieces[0][0][1] is not None
+    has_a = has_t and pieces[0][0][2] is not None and continuity == 'G2'
+
+    # The cap's frame and pole, as Radial makes them.
+    samples = np.concatenate([basis_matrix(n_piece, k, np.linspace(0, 1, 40)) @ p[0][0]
+                              for p in pieces])
+    c0 = samples.mean(axis=0)
+    radius = np.linalg.norm(samples - c0, axis=1).mean()
+    if has_t:
+        tq = [basis_matrix(n_piece, k, np.linspace(0, 1, 12)) @ p[0][1] for p in pieces]
+        axis = np.mean([v / max(np.linalg.norm(v), 1e-12) for v in np.concatenate(tq)], axis=0)
+    else:
+        axis = np.zeros(3)
+    if np.linalg.norm(axis) < 1e-6:  # flat-ish ring (or curves only): the plane normal
+        q = samples - c0
+        axis = np.linalg.svd(q, full_matrices=False)[2][-1]
+    axis /= max(np.linalg.norm(axis), 1e-12)
+    h = (tension if lift is None else lift) if has_t else 0.0
+    pole = c0 + axis * radius * h
+    if has_t:
+        L = np.linalg.norm(samples - pole, axis=1).mean()
+        T_mean = np.mean([np.linalg.norm(v, axis=1).mean() for v in tq])
+        alpha = tension * L / max(T_mean, 1e-12)
+    else:
+        alpha = 1.0
+    slope = 1.0 + (np.pi / 2 - 1.0) * min(max(h, 0.0), 1.0)  # outwards at the pole
+
+    def rim(theta):
+        """Boundary rows (E, alpha T, alpha^2 A) at angles theta (array)."""
+        x = np.mod(theta / (np.pi / 2), 4.0)
+        idx = np.minimum(x.astype(int), 3)
+        out = [np.zeros((len(x), 3)) for _ in range(3)]
+        for i in range(4):
+            sel = idx == i
+            if not sel.any():
+                continue
+            Bm = basis_matrix(n_piece, k, np.clip(x[sel] - i, 0.0, 1.0))
+            rows = pieces[i][0]
+            E = Bm @ rows[0]
+            out[0][sel] = E
+            out[1][sel] = alpha * (Bm @ rows[1]) if has_t else c0 - E
+            if has_a:
+                out[2][sel] = alpha * alpha * (Bm @ rows[2])
+        return out
+
+    def F(x, y):
+        """The dome at disk points (x, y) (0 < r): quintic Hermite from rim to pole."""
+        r = np.hypot(x, y)
+        E, T, A = rim(np.arctan2(y, x))
+        d = E - c0
+        D = slope * (d - (d @ axis)[:, None] * axis)  # outward slope at the pole
+        w = _hermite5((1.0 - r)[:, None])
+        # s = 1 - r: f(0) = E, f'(0) = T, f''(0) = A; f(1) = pole, f'(1) = -D, f''(1) = 0
+        return w[0] * E + w[1] * T + w[2] * A + w[3] * pole - w[4] * D
+
+    rho = QUAD_CAP_INNER
+    ang = np.arange(4) * np.pi / 2
+    q = np.stack([rho * np.cos(ang), rho * np.sin(ang)], axis=1)   # middle corners
+
+    def outer_map(i):
+        def P(u, v):
+            a = (i + u) * np.pi / 2
+            inner = (1 - u)[:, None] * q[i] + u[:, None] * q[(i + 1) % 4]
+            return (1 - v)[:, None] * np.stack([np.cos(a), np.sin(a)], 1) + v[:, None] * inner
+        return P
+
+    def inner_map(u, v):
+        return ((1 - u) * (1 - v))[:, None] * q[0] + (u * (1 - v))[:, None] * q[1] \
+            + (u * v)[:, None] * q[2] + ((1 - u) * v)[:, None] * q[3]
+
+    t = np.linspace(0.0, 1.0, 64)
+    eps = 1e-5
+
+    def surf(P, u, v):
+        d = P(u, v)
+        return F(d[:, 0], d[:, 1])
+
+    # Loop sides of a quad: (u, v) along each, and the cross direction into the patch.
+    one, zero = np.ones_like(t), np.zeros_like(t)
+    walks = [((t, zero), (0, 1)), ((one, t), (-1, 0)),
+             ((1 - t, one), (0, -1)), ((zero, 1 - t), (1, 0))]
+
+    def side_rows(P, j):
+        (u, v), (cu, cv) = walks[j]
+        E = surf(P, u, v)
+        T = (surf(P, u + cu * eps, v + cv * eps) - surf(P, u - cu * eps, v - cv * eps)) / (2 * eps)
+        return [_fit_rows(E, t, n_piece, k), _fit_rows(T, t, n_piece, k), None, 1.0]
+
+    # One copy of every inner edge's points, so neighbours share them exactly.
+    spokes = [_fit_rows(surf(outer_map(i), zero, t), t, n_piece, k) for i in range(4)]
+    inner_e = [_fit_rows(surf(inner_map, *walks[j][0]), t, n_piece, k) for j in range(4)]
+
+    # Which way each outer patch faces: the loop side its outline piece lies on.
+    probes = [(j, tt, basis_matrix(len(sd[0][0]), sd[1], [tt])[0] @ sd[0][0])
+              for j, sd in enumerate(loop) for tt in np.linspace(0.02, 0.98, 25)]
+
+    def facing(i):
+        if not has_t:
+            return axis
+        m = basis_matrix(n_piece, k, [0.5])[0] @ pieces[i][0][0]
+        j, tt, _ = min(probes, key=lambda pr: np.linalg.norm(pr[2] - m))
+        return _side_normal(loop[j], tt)
+
+    patches = []
+    for i in range(4):
+        P = outer_map(i)
+        E, T, A = pieces[i][0][:3]
+        if has_t:  # F's cross tangent at the rim is alpha T over a radius of 1 - rho
+            out_side = ([E, alpha * T, alpha * alpha * A if has_a else None, 1.0 - rho],
+                        k, 0.0)
+        else:
+            out_side = ([E, None, None], k, 0.0)
+        s1, s2, s3 = (side_rows(P, j) for j in (1, 2, 3))
+        s1[0] = spokes[(i + 1) % 4]
+        s2[0] = inner_e[i][::-1]
+        s3[0] = spokes[i][::-1]
+        quad = [out_side, (s1, k, 0.0), (s2, k, 0.0), (s3, k, 0.0)]
+        net, orders = quad_net(quad, continuity, tension, STAR_POINTS, g1_first=True)
+        patches.append((net, orders, facing(i)))
+    mid = []
+    for j in range(4):
+        s = side_rows(inner_map, j)
+        s[0] = inner_e[j]
+        mid.append((s, k, 0.0))
+    net, orders = quad_net(mid, continuity, tension, STAR_POINTS, g1_first=True)
+    patches.append((net, orders, None))  # faced like the outer ones by the caller
+    return patches
+
+
 SMOOTH_CORNER = 30.0  # deg: boundary turning less than this is not a real corner
+
+
+def _quad_cap_problem(loop):
+    """Why the quad cap cannot fill this loop (None if it can). It cuts the
+    outline into four equal arcs wherever they fall, so a real corner would land
+    inside an edge, and one side's neighbour slope cannot carry over to a curve."""
+    kinds = {(rows[1] is None, rows[2] is None) for rows, _, _ in loop}
+    if len(kinds) > 1:
+        return "Quad Cap needs all patch edges (or all curves): use Radial"
+    turn = max(_corner_turn(loop))
+    if turn >= SMOOTH_CORNER:
+        return "Quad Cap needs a smooth outline (a corner turns %.0f deg): use Radial" % turn
+    return None
 
 
 def _side_samples(side, t):
@@ -461,8 +652,14 @@ def _join_sides(a, b, spans=48, k=6):
     (T by s, A by s^2: the same patch, reparametrised across), else a narrow
     neighbour (a fillet) next to a wide one would pull the fill's rows apart.
     """
+    return _join_many([a, b], spans, k)
+
+
+def _join_many(sides, spans=48, k=6):
+    """_join_sides for any number of consecutive sides (each starts where the
+    previous one ends). Exact at both ends and at every junction."""
     pieces = []
-    for side in (a, b):
+    for side in sides:
         t = np.linspace(0.0, 1.0, 60)
         E, T, A = _side_samples(side, t)
         length = np.linalg.norm(np.diff(E, axis=0), axis=1).sum()
@@ -470,22 +667,22 @@ def _join_sides(a, b, spans=48, k=6):
     scale = [1.0 / max(np.linalg.norm(T, axis=1).mean(), 1e-12) if T is not None else 1.0
              for _, T, _, _ in pieces]
     reach = np.mean([p[3] for p in pieces])           # a common, sensible size
-    E = np.concatenate([pieces[0][0], pieces[1][0][1:]])
+    E = np.concatenate([pieces[0][0]] + [p[0][1:] for p in pieces[1:]])
     rows = [E]
     for r in (1, 2):
-        if pieces[0][r] is None or pieces[1][r] is None:
+        if any(pc[r] is None for pc in pieces):
             rows.append(None)
             continue
         p = r                                          # T scales by s, A by s^2
         parts = [pc[r] * (sc * reach) ** p for pc, sc in zip(pieces, scale)]
-        rows.append(np.concatenate([parts[0], parts[1][1:]]))
+        rows.append(np.concatenate([parts[0]] + [q[1:] for q in parts[1:]]))
     seg = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(E, axis=0), axis=1))]
     t = seg / seg[-1]
     n = spans + k - 1
     Bm = basis_matrix(n, k, t)
-    # Exact at both ends and at the junction (the neighbours' shared corner, where
-    # To Mesh welds them): least squares with those three samples as constraints.
-    exact = [0, len(pieces[0][0]) - 1, len(t) - 1]
+    # Exact at both ends and at the junctions (the neighbours' shared corners, where
+    # To Mesh welds them): least squares with those samples as constraints.
+    exact = [0] + [int(i) for i in np.cumsum([len(pc[0]) - 1 for pc in pieces])]
     C = Bm[exact]
     kkt = np.block([[2 * Bm.T @ Bm, C.T], [C, np.zeros((len(exact), len(exact)))]])
     fitted = []
@@ -496,7 +693,7 @@ def _join_sides(a, b, spans=48, k=6):
         rhs = np.vstack([2 * Bm.T @ R, R[exact]])
         sol, *_ = np.linalg.lstsq(kkt, rhs, rcond=None)
         fitted.append(sol[:n])
-    return fitted, k, a[2]
+    return fitted, k, sides[0][2]
 
 
 def merge_smooth_corners(loop):
@@ -525,13 +722,16 @@ def merge_smooth_corners(loop):
     return loop
 
 
-def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False):
+def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
+                 quad=False):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
     a centre; 'RADIAL' = one patch per side meeting at a centre pole (caps,
     e.g. closing the end of a tube); 'AUTO' picks RADIAL when some boundary
-    "corner" is smooth (quads would be crushed there), GRID otherwise.
+    "corner" is smooth (quads would be crushed there), GRID otherwise;
+    'QUAD' = a middle patch with four around it (no pole), for an outline
+    without real corners whose sides are all patch edges (or all curves).
     G0 uses the boundary's position only: no neighbour's slope bends the
     inside and a radial pole stays on the boundary's centroid, so a planar
     boundary gives a flat lid.
@@ -540,6 +740,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     fillet's end edge running into its wall) is filled by its three real
     corners instead of folding at the false one. Off for recipes made before it
     existed: their part count must not change.
+    quad: AUTO picks QUAD instead of RADIAL where it can (an outline without
+    real corners, sides all of one kind). Off for recipes made before it existed.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -572,6 +774,21 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
             layout = 'GRID'
     if layout == 'AUTO':
         layout = 'RADIAL' if (len(loop) < 3 or min(_corner_turn(loop)) < SMOOTH_CORNER)             else 'GRID'
+        if layout == 'RADIAL' and quad and _quad_cap_problem(loop) is None:
+            layout = 'QUAD'
+    if layout == 'QUAD':
+        problem = _quad_cap_problem(loop)
+        if problem:
+            raise ValueError(problem)
+        parts = _quad_cap(loop, continuity, tension, lift=0.0 if flat else None)
+        out = [(_orient(net, orders, ref if flat else side_ref), orders)
+               for net, orders, side_ref in parts[:4]]
+        # the middle faces the way the outer patches do next to it
+        mid_ref = np.sum([np.cross(eval_points(n, o, [0.5], [0.9], 1, 0)[0],
+                                   eval_points(n, o, [0.5], [0.9], 0, 1)[0]) for n, o in out],
+                         axis=0)
+        net, orders = parts[4][:2]
+        return out + [(_orient(net, orders, mid_ref), orders)]
     if layout == 'RADIAL':
         return [(_orient(net, orders, ref if flat else side_ref), orders)
                 for net, orders, side_ref in _radial_patches(

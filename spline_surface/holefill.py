@@ -15,7 +15,7 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
     bl_label = "Fill Hole"
     bl_description = ("Fill a hole bounded by patch edges (and curves). Click the edges "
                       "around it, then Enter. Four sides give one patch, other counts "
-                      "one patch per side around a centre")
+                      "one patch per side around a centre, a smooth outline (a tube end) five patches")
     bl_options = {'REGISTER', 'UNDO'}
 
     picks: bpy.props.StringProperty(
@@ -30,9 +30,12 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
         description="How far the neighbours' tangents reach into the fill")
     layout: bpy.props.EnumProperty(
         name="Layout", default='AUTO',
-        items=[('AUTO', "Auto", "Radial when the outline has smooth corners, grid otherwise"),
+        items=[('AUTO', "Auto", "Quad Cap for a smooth outline, Radial when only some corners "
+                "are smooth, Grid otherwise"),
                ('GRID', "Grid", "One patch for four sides, otherwise one per corner"),
-               ('RADIAL', "Radial", "One patch per side meeting at a centre (caps, tube ends)")])
+               ('RADIAL', "Radial", "One patch per side meeting at a centre point (caps, tube ends)"),
+               ('QUAD', "Quad Cap", "A middle patch with four around it, no centre point: smooth "
+                "outlines only, such as tube ends")])
 
     @classmethod
     def poll(cls, context):
@@ -142,7 +145,7 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
         return {"method": "fill", "sources": [p[0] for p in pairs],
                 "edges": [p[1] for p in pairs],
                 "continuity": self.continuity, "tension": self.tension, "layout": self.layout,
-                "merge": True}
+                "merge": True, "quad_cap": True}
 
     def execute(self, context):
         settings = context.scene.spline_surface
