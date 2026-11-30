@@ -6,7 +6,7 @@ import numpy as np
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 from . import live, pick, zebra
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core.continuity import find_shared_edge
 from .core.nurbs import eval_points
 from .core.split import iso_bezier, iso_line, split_net
@@ -302,10 +302,10 @@ class SS_OT_split_patch(pick.ModalPicker, bpy.types.Operator):
         try:
             replace_net(source, A, settings, oa)
             store_meta(source, raw_meta(A, oa, **links[0]))
-            cu = build_surface_data(source.name + "_split", B, settings.resolution, ob_)
+            cu = build_surface_data(source.name + "_split", B, settings.resolution, ob_, origin='centre')
             for mat in zebra.real_materials(source):
                 cu.materials.append(mat)
-            piece = bpy.data.objects.new(cu.name, cu)
+            piece = new_patch_object(cu.name, cu)
             (source.users_collection[0] if source.users_collection
              else context.collection).objects.link(piece)
             if follower == 0:
@@ -322,10 +322,11 @@ class SS_OT_split_patch(pick.ModalPicker, bpy.types.Operator):
             for m in mirrors:
                 meta = dict(_meta(m), sources=[piece.name])
                 meta.pop("fp", None)
-                mcu = build_surface_data(piece.name + "_mirror", B, settings.resolution, ob_)
+                mcu = build_surface_data(piece.name + "_mirror", B, settings.resolution, ob_,
+                                         origin='centre')
                 for mat in zebra.real_materials(m):
                     mcu.materials.append(mat)
-                mob = bpy.data.objects.new(mcu.name, mcu)
+                mob = new_patch_object(mcu.name, mcu)
                 (m.users_collection[0] if m.users_collection
                  else context.collection).objects.link(mob)
                 store_meta(mob, meta)

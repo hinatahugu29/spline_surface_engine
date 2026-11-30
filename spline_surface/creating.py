@@ -4,13 +4,13 @@ Curve Grid, Coons, Loft, Snap Ends, Curve Network."""
 import bpy
 import numpy as np
 
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core.orient import flip_net, part_flips
 from .core.extend import bezier_orders
 from .core.loft import order_sections
 from . import pick
 from .orienting import face_viewer
-from .recipe import (_make_active, iso_lines, raw_meta, set_origin,
+from .recipe import (_make_active, iso_lines, raw_meta,
                      store_meta)
 from .rebuild import (BOUNDARY_TYPES, compute_coons, compute_loft, compute_network)
 
@@ -33,11 +33,11 @@ class SS_OT_coons(bpy.types.Operator):
             return {'CANCELLED'}
         try:
             net, err = compute_coons(sources, context.evaluated_depsgraph_get(), settings)
-            cu = build_surface_data("CoonsPatch", net, settings.resolution)
+            cu = build_surface_data("CoonsPatch", net, settings.resolution, origin='centre')
         except ValueError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
-        ob = bpy.data.objects.new("CoonsPatch", cu)
+        ob = new_patch_object("CoonsPatch", cu)
         context.collection.objects.link(ob)
         store_meta(ob, {"method": "coons", "sources": [o.name for o in sources]})
         face_viewer(context, [ob], settings)
@@ -202,11 +202,11 @@ class SS_OT_loft(pick.ModalPicker, bpy.types.Operator):
         try:
             net, err, ordered = compute_loft(sources, context.evaluated_depsgraph_get(), settings,
                                              keep_order=bool(self.sections), rows=self.rows)
-            cu = build_surface_data("LoftPatch", net, settings.resolution)
+            cu = build_surface_data("LoftPatch", net, settings.resolution, origin='centre')
         except ValueError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
-        ob = bpy.data.objects.new("LoftPatch", cu)
+        ob = new_patch_object("LoftPatch", cu)
         context.collection.objects.link(ob)
         store_meta(ob, {"method": "loft", "sources": [o.name for o in ordered], "rows": self.rows})
         face_viewer(context, [ob], settings)
@@ -424,8 +424,8 @@ class SS_OT_curve_network(bpy.types.Operator):
             if turned:
                 net = flip_net(net)
             name = "Network_%d_%d" % (i, j)
-            cu = build_surface_data(name, net, settings.resolution, orders)
-            ob = bpy.data.objects.new(name, cu)
+            cu = build_surface_data(name, net, settings.resolution, orders, origin='centre')
+            ob = new_patch_object(name, cu)
             context.collection.objects.link(ob)
             store_meta(ob, dict(meta, part=part, **({"normal_flip": True} if turned else {})))
             made.append(ob)
@@ -488,10 +488,10 @@ class SS_OT_add_patch(bpy.types.Operator):
         net = net + np.array(context.scene.cursor.location)
         orders = (min(self.order, self.points_u), min(self.order, self.points_v))
         name = "SurfPatch"
-        cu = build_surface_data(name, net, settings.resolution, orders)
-        ob = bpy.data.objects.new(name, cu)
+        cu = build_surface_data(name, net, settings.resolution, orders,  # origin at the 3D cursor
+                                origin=np.array(context.scene.cursor.location))
+        ob = new_patch_object(name, cu)
         context.collection.objects.link(ob)
-        set_origin(ob, context.scene.cursor.location)      # the origin sits at the 3D cursor
         store_meta(ob, raw_meta(net, orders))
         _make_active(context, ob)
         return {'FINISHED'}

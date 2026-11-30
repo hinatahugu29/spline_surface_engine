@@ -12,7 +12,7 @@ import bpy
 
 from . import pick, zebra
 from .orienting import face_like
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .rebuild import compute_flange
 from .filleting import flange_recipe, set_flange
 from .recipe import META_KEY, _make_active, store_meta, surface_edges
@@ -121,13 +121,14 @@ class SS_OT_flange(pick.ModalPicker, bpy.types.Operator):
             meta["offset"] = self.radius
         try:
             net, orders = compute_flange(source, meta)
-            cu = build_surface_data(source.name + "_flange", net, settings.resolution, orders)
+            cu = build_surface_data(source.name + "_flange", net, settings.resolution, orders,
+                                    origin='centre')
         except ValueError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
         for mat in zebra.real_materials(source):
             cu.materials.append(mat)
-        wall = bpy.data.objects.new(source.name + "_flange", cu)
+        wall = new_patch_object(source.name + "_flange", cu)
         context.collection.objects.link(wall)
         store_meta(wall, meta)
         face_like(wall, source, settings)

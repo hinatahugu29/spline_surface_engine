@@ -2,7 +2,7 @@
 
 import bpy
 
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core.orient import flip_net, part_flips
 from . import pick
 from . import zebra
@@ -168,11 +168,11 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
             if turned:                     # face like the patches around the hole
                 net = flip_net(net)
             name = meta["sources"][0] + "_fill"
-            cu = build_surface_data(name, net, settings.resolution, orders)
+            cu = build_surface_data(name, net, settings.resolution, orders, origin='centre')
             if patch_src is not None:
                 for mat in zebra.real_materials(patch_src):
                     cu.materials.append(mat)
-            ob = bpy.data.objects.new(name, cu)
+            ob = new_patch_object(name, cu)
             context.collection.objects.link(ob)
             store_meta(ob, dict(meta, part=i, **({"normal_flip": True} if turned else {})))
             made.append(ob)

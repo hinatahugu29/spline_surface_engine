@@ -42,7 +42,8 @@ def evaluated_verts(ob):
     m = ob_eval.to_mesh()
     v = np.array([x.co[:] for x in m.vertices])
     ob_eval.to_mesh_clear()
-    return v
+    M = np.array(ob.matrix_world)  # new patches sit at their own centre (v0.89.1)
+    return v @ M[:3, :3].T + M[:3, 3]
 
 
 def nurbs_eval(net, orders, g):
@@ -657,6 +658,47 @@ def scene_full_copy():
     print("scene full copy: %d copied patch(es) relinked" % len(relinks))
 
 
+def far_from_origin_keeps_g2():
+    """v0.89.1: a new patch is written around its own centre (its object's
+    origin), not in world space: Blender keeps control points in float32, so a
+    G2 Quad Cap 5000 units out lost its curvature at the seams before."""
+    from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
+    from spline_surface.core.bezier import bernstein
+    from spline_surface.matching import measure_seams
+    from spline_surface.recipe import raw_meta, store_meta
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    tube = []
+    for q in range(4):
+        a = (q + t) * np.pi / 2
+        f = 1.0 - 0.3 * (1.0 - t[None, :]) ** 2          # a shoulder: curved across the end
+        X = 5000.0 + 3.0 * t[None, :] + 0 * a[:, None]
+        Y, Z = 5000.0 + 1.5 * np.cos(a)[:, None] * f, np.sin(a)[:, None] * f
+        net = np.stack([pinv @ C @ pinv.T for C in (X, Y, Z)], -1)
+        cu = build_surface_data("FarTube%d" % q, net, 12, (6, 6), origin='centre')
+        ob = new_patch_object(cu.name, cu)
+        bpy.context.collection.objects.link(ob)
+        store_meta(ob, raw_meta(net, (6, 6)))
+        assert np.allclose(world_net(ob)[0], net, atol=1e-5), "written around its centre"
+        tube.append(ob)
+    assert bpy.ops.spline_surface.fill_hole(picks=";".join("%s:V0" % o.name for o in tube),
+                                            continuity='G2') == {'FINISHED'}
+    cap = list(bpy.context.selected_objects)
+    assert len(cap) == 5
+    for o in cap:  # each fill piece's origin at its own middle
+        assert np.linalg.norm(np.array(o.location) - world_net(o)[0].reshape(-1, 3).mean(0)) < 2.0
+    nets = {o.name: world_net(o) for o in tube + cap}
+    rows = [r for r in measure_seams(nets, bpy.context.scene.spline_surface)
+            if (r["a"] in nets and r["b"] in nets)]
+    outline = [r for r in rows if ("_fill" in r["a"]) != ("_fill" in r["b"])]
+    print("far from origin:", [(r["grade"], round(r["curvature"], 4)) for r in outline])
+    assert len(outline) == 4 and all(r["grade"] == 'G2' for r in outline), outline
+    inside = [r for r in rows if "_fill" in r["a"] and "_fill" in r["b"]]
+    assert len(inside) == 8 and all(r["grade"] == 'G2' for r in inside), inside
+    for o in tube + cap:
+        bpy.data.objects.remove(o)
+
+
 def recipe_registry():
     from spline_surface.rebuild import RECIPES
     expected = {"coons", "loft", "extend", "flange", "sweep", "corner", "fill", "blend",
@@ -687,7 +729,7 @@ def run():
     assert (sp.point_count_u, sp.point_count_v) == (6, 6)
 
     # Blender's own evaluation must match our math (checks point ordering).
-    net = read_surface_net(patch.data)
+    net = world_net(patch)[0]
     ours = eval_surface(net, np.linspace(0, 1, 7), np.linspace(0, 1, 7)).reshape(-1, 3)
     verts = evaluated_verts(patch)
     d = np.array([np.linalg.norm(verts - p, axis=1).min() for p in ours])
@@ -742,7 +784,7 @@ def run():
     assert bpy.ops.spline_surface.extend_edge(edge='V1', length=0.4, continuity='G2') == {'FINISHED'}
     ext = bpy.context.active_object
     src_net = world_net(patch)[0]
-    ext_net = read_surface_net(ext.data)
+    ext_net = world_net(ext)[0]
     assert np.allclose(ext_net[:, 0], src_net[:, -1], atol=1e-5)
     # early cutoff: rebuilding an unmoved source stops the chain at the first identical result
     select([ext])
@@ -761,7 +803,7 @@ def run():
     assert cos.min() > 0.9999, cos
     patch.location = (0, 0, 0)
     assert bpy.ops.spline_surface.regenerate() == {'FINISHED'}
-    assert np.allclose(read_surface_net(ext.data)[:, 0], world_net(patch)[0][:, -1], atol=1e-5)
+    assert np.allclose(world_net(ext)[0][:, 0], world_net(patch)[0][:, -1], atol=1e-5)
     for e in ('V0', 'U0', 'U1'):
         select([patch])
         assert bpy.ops.spline_surface.extend_edge(edge=e, continuity='G1') == {'FINISHED'}
@@ -2597,7 +2639,8 @@ def run():
     curve_attach_ends()
     curve_marks_and_panel()
     curve_making_ops()
-    scene_full_copy()            # last: switches the context scene
+    far_from_origin_keeps_g2()
+    scene_full_copy()           # last: switches the context scene
     spline_surface.unregister()
     print("ALL OK")
 

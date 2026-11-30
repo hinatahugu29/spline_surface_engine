@@ -3,7 +3,7 @@
 import bpy
 import numpy as np
 
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core.offset import offset_net
 from .core.extend import extend_net
 from . import pick
@@ -211,13 +211,14 @@ class SS_OT_extend_edge(pick.ModalPicker, bpy.types.Operator):
                 "length": self.length, "continuity": self.continuity}
         try:
             net, orders = compute_extend(source, meta, settings)
-            cu = build_surface_data(source.name + "_ext", net, settings.resolution, orders)
+            cu = build_surface_data(source.name + "_ext", net, settings.resolution, orders,
+                                    origin='centre')
         except ValueError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
         for mat in zebra.real_materials(source):
             cu.materials.append(mat)
-        ob = bpy.data.objects.new(source.name + "_ext", cu)
+        ob = new_patch_object(source.name + "_ext", cu)
         context.collection.objects.link(ob)
         store_meta(ob, meta)
         _make_active(context, ob)
@@ -251,14 +252,15 @@ class SS_OT_offset_surface(bpy.types.Operator):
             try:
                 net, orders = world_net(src)
                 net, orders, err = offset_net(net, orders, self.distance, self.refine)
-                cu = build_surface_data(src.name + "_offset", net, settings.resolution, orders)
+                cu = build_surface_data(src.name + "_offset", net, settings.resolution, orders,
+                                        origin='centre')
             except ValueError as e:
                 self.report({'WARNING'}, "%s: %s" % (src.name, e))
                 continue
             worst = max(worst, err)
             for mat in zebra.real_materials(src):
                 cu.materials.append(mat)
-            ob = bpy.data.objects.new(cu.name, cu)
+            ob = new_patch_object(cu.name, cu)
             (src.users_collection[0] if src.users_collection
              else context.collection).objects.link(ob)
             store_meta(ob, meta)

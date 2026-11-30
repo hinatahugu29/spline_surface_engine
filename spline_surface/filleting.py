@@ -17,7 +17,7 @@ import bpy
 import numpy as np
 
 from . import pick, zebra
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core.continuity import find_shared_edge
 from .core.fill import fill_patches, side_from_patch
 from .core.fillet import corner_loops, multi_fillet
@@ -375,10 +375,10 @@ class SS_OT_fillet(pick.ModalPicker, bpy.types.Operator):
                 store_meta(src, {"method": "fillet_trim", "member": name, "base": bases[name],
                                  "fillet": record, "sources": external})
             for (a, ea, b, eb), (net, orders, tension), turned in zip(seams, bridges, bridge_flips):
-                cu = build_surface_data(a + "_fillet", net, settings.resolution, orders)
+                cu = build_surface_data(a + "_fillet", net, settings.resolution, orders, origin='centre')
                 for mat in zebra.real_materials(bpy.data.objects[a]):
                     cu.materials.append(mat)
-                ob = bpy.data.objects.new(cu.name, cu)
+                ob = new_patch_object(cu.name, cu)
                 context.collection.objects.link(ob)
                 # Stored as a bridge between the trimmed edges, so Live Update
                 # and Regenerate keep it following both patches.
@@ -406,10 +406,10 @@ class SS_OT_fillet(pick.ModalPicker, bpy.types.Operator):
                         if turned:
                             net = flip_net(net)
                         cu = build_surface_data(names[loop[0][0]] + "_corner", net,
-                                                settings.resolution, orders)
+                                                settings.resolution, orders, origin='centre')
                         for mat in zebra.real_materials(made[loop[0][0]]):
                             cu.materials.append(mat)
-                        cob = bpy.data.objects.new(cu.name, cu)
+                        cob = new_patch_object(cu.name, cu)
                         context.collection.objects.link(cob)
                         store_meta(cob, dict(meta, part=part, **({"normal_flip": True} if turned else {})))
                         made.append(cob)

@@ -25,12 +25,33 @@ def _template(name, nu, nv):
     return None
 
 
-def build_surface_data(name, net, resolution=12, orders=None):
+def place(net):
+    """Where a new patch's origin goes: the middle of its control points, on a
+    1/1024 grid so float32 (an object's location) holds it exactly."""
+    import numpy as np
+    pts = np.asarray(net, dtype=float).reshape(-1, 3)
+    return np.round(0.5 * (pts.min(0) + pts.max(0)) * 1024.0) / 1024.0
+
+
+def build_surface_data(name, net, resolution=12, orders=None, origin=None):
     """Create SURFACE curve data from a control net of shape (nu, nv, 3).
 
     `orders` = (order_u, order_v); None means a single-span Bezier patch
     (order = point count). Endpoint is always on.
+
+    origin: None writes the net as given (the object's own space). 'centre' or
+    a point writes it relative to that point (in double precision), for a new
+    object that new_patch_object places there. Blender keeps control points in
+    float32 (about 1e-7 of their size): a patch far from the world origin,
+    written in world space, lost enough for its curvature to read wrong at
+    seams (a G2 seam 15 units out graded G1).
     """
+    import numpy as np
+    net = np.asarray(net, dtype=float)
+    o = None
+    if origin is not None:
+        o = place(net) if isinstance(origin, str) else np.asarray(origin, dtype=float)
+        net = net - o
     nu, nv = net.shape[0], net.shape[1]
     ku, kv = orders or (nu, nv)
     if max(ku, kv) > 6:
@@ -53,7 +74,23 @@ def build_surface_data(name, net, resolution=12, orders=None):
     sp.resolution_u = sp.resolution_v = resolution
     sp.use_smooth = True
     sp.material_index = 0
+    if o is not None:
+        cu["ss_origin"] = [float(x) for x in o]
     return cu
+
+
+def new_patch_object(name, cu):
+    """A new object for surface data from build_surface_data, placed at the
+    origin the data was written around."""
+    ob = bpy.data.objects.new(name, cu)
+    o = cu.get("ss_origin")
+    if o is not None:
+        from mathutils import Matrix
+        # matrix_world too: location alone only reaches it at the next depsgraph
+        # update, and the recipe's fingerprint is read (world space) before that
+        ob.matrix_world = Matrix.Translation(tuple(o))
+        del cu["ss_origin"]
+    return ob
 
 
 def _extruded(name, nu, nv):

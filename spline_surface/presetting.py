@@ -10,7 +10,7 @@ import json
 import bpy
 import numpy as np
 
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core import presets
 from .flanging import call_op
 from .recipe import _make_active, raw_meta, store_meta
@@ -88,8 +88,9 @@ class SS_OT_add_preset(bpy.types.Operator):
         made = []
         for name, net in nets:
             net = net + origin
-            cu = build_surface_data(name, net, settings.resolution, (presets.POINTS, presets.POINTS))
-            ob = bpy.data.objects.new(cu.name, cu)
+            cu = build_surface_data(name, net, settings.resolution, (presets.POINTS, presets.POINTS),
+                                    origin='centre')
+            ob = new_patch_object(cu.name, cu)
             context.collection.objects.link(ob)
             store_meta(ob, raw_meta(net, (presets.POINTS, presets.POINTS)))
             made.append(ob)

@@ -1,7 +1,7 @@
 """Corner Fill, Bridge Edges and Sweep: the modal tools that pick two patch edges."""
 import bpy
 
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from . import pick
 from . import zebra
 from .recipe import EDGE_KEYS, OPPOSITE_EDGE, _make_active, iso_lines, store_meta, surface_edges
@@ -177,13 +177,13 @@ class _EdgePairPicker(pick.ModalPicker):
         try:
             net, orders = self._compute(sources, meta, settings)
             name = sources[0].name + self._suffix
-            cu = build_surface_data(name, net, settings.resolution, orders)
+            cu = build_surface_data(name, net, settings.resolution, orders, origin='centre')
         except ValueError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
         for mat in zebra.real_materials(sources[0]):
             cu.materials.append(mat)
-        ob = bpy.data.objects.new(name, cu)
+        ob = new_patch_object(name, cu)
         context.collection.objects.link(ob)
         store_meta(ob, meta)
         face_like(ob, sources[0], settings)

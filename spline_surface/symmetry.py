@@ -5,7 +5,7 @@ import bpy
 import numpy as np
 
 from . import live, zebra
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core.mirror import edges_on_plane
 from .rebuild import compute_from_meta
 from .recipe import (META_KEY, _make_active, hand_edited, raw_meta, replace_net, store_meta,
@@ -114,13 +114,14 @@ class SS_OT_mirror_group(bpy.types.Operator):
                         "offset": self.offset}
                 try:
                     net, orders, _ = compute_from_meta(meta, context)
-                    cu = build_surface_data(ob.name + "_mirror", net, settings.resolution, orders)
+                    cu = build_surface_data(ob.name + "_mirror", net, settings.resolution, orders,
+                                            origin='centre')
                 except ValueError as e:
                     self.report({'WARNING'}, "%s: %s" % (ob.name, e))
                     continue
                 for mat in zebra.real_materials(ob):
                     cu.materials.append(mat)
-                mob = bpy.data.objects.new(cu.name, cu)
+                mob = new_patch_object(cu.name, cu)
                 for coll in ob.users_collection:
                     coll.objects.link(mob)
                     break

@@ -14,7 +14,7 @@ import numpy as np
 
 from . import pick
 from . import zebra
-from .bridge.write_surface import build_surface_data
+from .bridge.write_surface import build_surface_data, new_patch_object
 from .core.continuity import find_shared_edge, grade, match_net, measure
 from .core.linked import (chain_polyline, deform, edge_order, edge_row, falloff_field,
                           grid_layout, merge_grid, order_chain)
@@ -433,7 +433,7 @@ class SS_OT_merge_patches(bpy.types.Operator):
             size = max(_size(p[0]) for p in patches)
             grid = grid_layout(patches, 1e-3 * size + 1e-6)
             net, orders, err = merge_grid(grid, detail=self.detail)
-            cu = build_surface_data("Merged", net, settings.resolution, orders)
+            cu = build_surface_data("Merged", net, settings.resolution, orders, origin='centre')
         except ValueError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
@@ -449,7 +449,7 @@ class SS_OT_merge_patches(bpy.types.Operator):
                           + np.maximum(pts - (hi + margin), 0)).max())
         for mat in zebra.real_materials(obs[0]):
             cu.materials.append(mat)
-        ob = bpy.data.objects.new("Merged", cu)
+        ob = new_patch_object("Merged", cu)
         context.collection.objects.link(ob)
         store_meta(ob, raw_meta(net, orders))
         from .live import dependency_graph
