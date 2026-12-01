@@ -478,6 +478,7 @@ POLE_RISE = 1.0       # the pole's height grows with a slanted outline's rise (s
 CURVATURE_JUMP = 0.25  # where neighbouring sides' curvatures differ by more (relative), the
                        # quad cap cuts its outline there (a straight run meeting an arc)
 JUMP_PIECE_SPANS = 12  # spans of each outline piece the quad cap cuts at such jumps
+JUMP_HARMONICS = 10    # ... and its smooth rim (Lanczos-damped, see rim_smooth)
 
 
 def _end_curvature(side, t):
@@ -621,16 +622,21 @@ def _quad_cap(loop, continuity, tension, lift=None):
         sizes = [np.linalg.norm(np.diff(basis_matrix(len(p[0][0]), k, np.linspace(0, 1, 101))
                                         @ p[0][0], axis=0), axis=1).sum() for p in pieces]
         sectors = 2 * np.pi * np.r_[0.0, np.cumsum(sizes)] / np.sum(sizes)
+        # a rim that runs straight and round in turns needs more harmonics, damped
+        # (Lanczos) so they do not ring: cut off at 6, a straight run bowed in
+        # and the dome kept that dent next to it (curvature changing sign)
+        damp = np.sinc(np.arange(JUMP_HARMONICS + 1) / (JUMP_HARMONICS + 1.0))
     else:
         pieces, k = _equal_quarters(loop)
         sectors = np.arange(5) * np.pi / 2
+        damp = np.ones(RIM_HARMONICS + 1)
     S = len(pieces)                 # outer patches
     m = S // 4                      # the middle is m x m patches
     n_piece = len(pieces[0][0][0])  # the inner edges get the same structure
     has_t = pieces[0][0][1] is not None
     has_a = has_t and pieces[0][0][2] is not None and continuity == 'G2'
-    return _quad_cap_build(loop, pieces, sectors, k, S, m, n_piece, has_t, has_a, continuity,
-                           tension, lift)
+    return _quad_cap_build(loop, pieces, sectors, damp, k, S, m, n_piece, has_t, has_a,
+                           continuity, tension, lift)
 
 
 def _equal_quarters(loop):
@@ -665,10 +671,11 @@ def _equal_quarters(loop):
     return _side_pieces((rows, k, joined[2]), 4, cuts), k
 
 
-def _quad_cap_build(loop, pieces, sectors, k, S, m, n_piece, has_t, has_a, continuity, tension,
-                    lift):
+def _quad_cap_build(loop, pieces, sectors, damp, k, S, m, n_piece, has_t, has_a, continuity,
+                    tension, lift):
     """_quad_cap's patches from its outline pieces (S = 4 m of them, piece i
-    round the dome from angle sectors[i] to sectors[i + 1])."""
+    round the dome from angle sectors[i] to sectors[i + 1]); damp: the weights
+    of the smooth rim's harmonics (their count is its length - 1)."""
     t_g = np.linspace(0.0, 1.0, 401)
 
     def even(p_, count):
@@ -744,11 +751,11 @@ def _quad_cap_build(loop, pieces, sectors, k, S, m, n_piece, has_t, has_a, conti
     # squared): inside, F follows this smooth rim, and the exact one only in a
     # band along the outline (where it must, for G2).
     th_s = np.linspace(0.0, 2 * np.pi, 256, endpoint=False)
-    spectra = [np.fft.rfft(R, axis=0)[:RIM_HARMONICS + 1] / len(th_s) for R in rim(th_s)]
+    spectra = [np.fft.rfft(R, axis=0)[:len(damp)] / len(th_s) for R in rim(th_s)]
 
     def rim_smooth(theta):
-        m = np.arange(RIM_HARMONICS + 1)
-        ph = np.exp(1j * np.outer(theta, m))
+        h = np.arange(len(damp))
+        ph = np.exp(1j * np.outer(theta, h)) * damp[None]
         ph[:, 1:] *= 2.0
         return [np.real(ph @ C) for C in spectra]
 

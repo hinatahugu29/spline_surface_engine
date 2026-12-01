@@ -866,7 +866,8 @@ def test_fill_quad_cap():
     # rectangle): cut there, 4 m outer patches round an m x m middle, and the
     # outline meets the tube everywhere (v0.90.2; a patch edge cannot follow a
     # jump inside it: 2-6 deg off next to every jump before)
-    for kw in (dict(), dict(w=1.0, h=1.0, r=0.3), dict(w=3.0, h=1.0, r=0.3), dict(r=0.1)):
+    for kw in (dict(), dict(w=1.0, h=1.0, r=0.3), dict(w=2.0, h=1.0, r=0.5), dict(w=3.0, h=1.0, r=0.3),
+               dict(r=0.1)):
         ring = _rounded_rect_ring(**kw)
         parts = fill_patches([side_from_patch(P, (6, 6), 'V0') for P in ring], 'G2',
                              tol=1e-3, layout='QUAD')
@@ -880,6 +881,13 @@ def test_fill_quad_cap():
                 sh = find_shared_edge(A, B, 1e-6, oa, ob_)
                 if sh is not None:   # G1 at least (the spokes at a jump carry it inwards)
                     assert grade(measure(A, B, *sh[:3], oa, ob_)) != 'G0', (kw, a, b)
+        # and fair from a square to 2 : 1 (v0.90.3; the smooth rim bowed in along
+        # the straight runs and the dome kept a dent there, curvature changing
+        # sign, until its harmonics were damped and more of them kept)
+        if kw.get("w", 1.5) / kw.get("h", 1.0) <= 2.0 and kw.get("r", 0.4) >= 0.3:
+            for net, o in parts:
+                w = waviness(net, o)
+                assert (w["inflections"], w["bumps"]) == (0, 0), (kw, w)
     # very steep cuts, 63 and 72 deg, on a tube long enough not to fold: fair,
     # G2 inside (above 53 deg the short test tube folded back over its own end,
     # which read as the cap breaking up)
