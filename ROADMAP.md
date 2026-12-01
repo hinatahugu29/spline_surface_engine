@@ -25,7 +25,7 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 | 課題 | 内容 |
 |---|---|
 | 手で触っての確認 | `docs/CHECKLIST_hands_on.md`（v0.73〜v0.90.0）。v0.87 以降の Quad Cap、v0.90 の Split Points、原点（Origin to Center の All）、斜め切り・細長い楕円の筒の行はまだ手で通していない |
-| Superhive の貼り直し | `docs/superhive_page.html` を貼り直す（Release notes を 0.89.7 まで足した）。`docs/superhive_documentation.html` は v0.89.3 のときの内容から変わっていない |
+| Superhive の貼り直し | v0.90.0 の ZIP を上げ、`docs/superhive_page.html`（Release notes を 0.90.0 まで、Curves 欄の説明に Split）と `docs/superhive_documentation.html`（Split の節・K のキー・Frozen の対処）を貼り直す。Booth は今後更新しない（2026-12-01） |
 | 動作確認した Blender の版 | `docs/superhive_fields.md` は「5.0 と 5.3 でテスト」と書いているが、v0.89.x のテストと画面での確認はこの PC の 5.1 でしか回していない。5.0（CI）と 5.3 での確認が要る。車体のサンプル `samples/body_front_cabin.blend` も v0.89.3 で 5.1 で作り直した |
 | 公開の手続き | 上の「公開の準備」のとおり（Blender Extensions への登録、マニフェストの `website`） |
 
