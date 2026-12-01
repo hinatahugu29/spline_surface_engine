@@ -881,10 +881,12 @@ def test_fill_quad_cap():
                 sh = find_shared_edge(A, B, 1e-6, oa, ob_)
                 if sh is not None:   # G1 at least (the spokes at a jump carry it inwards)
                     assert grade(measure(A, B, *sh[:3], oa, ob_)) != 'G0', (kw, a, b)
-        # and fair from a square to 2 : 1 (v0.90.3; the smooth rim bowed in along
-        # the straight runs and the dome kept a dent there, curvature changing
-        # sign, until its harmonics were damped and more of them kept)
-        if kw.get("w", 1.5) / kw.get("h", 1.0) <= 2.0 and kw.get("r", 0.4) >= 0.3:
+        # and fair (v0.90.3; the smooth rim bowed in along the straight runs and
+        # the dome kept a dent there, curvature changing sign, until its
+        # harmonics were damped and more of them kept). A long one (3 : 1) only
+        # wobbles about zero along its long side, a few % of how it bends across,
+        # which Diagnose no longer counts (v0.90.4)
+        if kw.get("r", 0.4) >= 0.3:
             for net, o in parts:
                 w = waviness(net, o)
                 assert (w["inflections"], w["bumps"]) == (0, 0), (kw, w)

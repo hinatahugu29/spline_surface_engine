@@ -69,20 +69,23 @@ def waviness(net, orders=None, count=7, samples=48, rel=0.08):
 
     An iso-line counts an inflection where its normal curvature changes sign
     and a bump for every extra curvature peak beyond the first (a fair panel
-    has at most one). Curvature smaller than `rel` of the patch's largest (or
-    of 1/size, whichever is larger) counts as flat, so a flat panel with noise
-    in the last digits stays clean.
+    has at most one). Curvature smaller than `rel` of the patch's largest
+    (either way; or of 1/size, whichever is larger) counts as flat, so a flat
+    panel with noise in the last digits stays clean. Either way: a panel that
+    runs almost straight one way (a long, loaf-like cap) only wobbles about
+    zero that way, far less than it bends the other way, and that is no S-bend
+    or bump anyone sees (measured against that way alone, it was one).
     """
     net = np.asarray(net, dtype=float)
     orders = tuple(orders or bezier_orders(net))
     size = max(float(np.ptp(net.reshape(-1, 3), axis=0).max()), 1e-12)
     worst = {"inflections": 0, "bumps": 0, "line": None}
+    Ks = {along: _normal_curvature(net, orders, along, count, samples) for along in ('U', 'V')}
+    flat = rel * max(max(float(np.abs(K).max()) for K in Ks.values()), 1.0 / size)
     for along in ('U', 'V'):
-        K = _normal_curvature(net, orders, along, count, samples)
-        floor = rel * max(float(np.abs(K).max()), 1.0 / size)
-        for i, k in enumerate(K):
-            inf = _sign_changes(k, floor)
-            bumps = max(0, _bumps(k, floor) - 1)
+        for i, k in enumerate(Ks[along]):
+            inf = _sign_changes(k, flat)
+            bumps = max(0, _bumps(k, flat) - 1)
             if (inf, bumps) > (worst["inflections"], worst["bumps"]):
                 worst = {"inflections": inf, "bumps": bumps, "line": (along, i)}
     return worst
