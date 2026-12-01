@@ -459,6 +459,112 @@ def curve_points_keep_shape():
     print("curve points OK")
 
 
+def _pieces_cover(before, obs):
+    """Largest distance of the pieces' shapes from the chain `before`, and of the
+    chain from the pieces (both ways: nothing lost, nothing added)."""
+    from spline_surface.core.curvepoint import nearest, point_at, segments
+    from spline_surface.curveediting import read_spline
+    chains = [read_spline(o, 0) for o in obs]
+    off = max(_curve_shape_off(before, o) for o in obs)
+    A, L, R, cyc = before
+    m = segments(len(A), cyc)
+    back = max(min(nearest(*c[:3], p, c[3])[1] for c in chains)
+               for p in point_at(A, L, R, np.linspace(0, m, 30 * m + 1), cyc))
+    return max(off, back)
+
+
+def split_curve_points():
+    """Split Points (edit mode): the curve falls into separate curve objects at the
+    selected points, its shape untouched; patches made from it are frozen."""
+    from spline_surface.curveediting import read_spline
+    from spline_surface.recipe import META_KEY, world_net
+    ctx = bpy.context
+
+    def edit_select(ob, picks, spline=0):
+        select([ob])
+        bpy.ops.object.mode_set(mode='EDIT')
+        for i, sp in enumerate(ob.data.splines):
+            for k, b in enumerate(sp.bezier_points):
+                b.select_control_point = b.select_left_handle = b.select_right_handle = (
+                    i == spline and k in picks)
+
+    # an open curve cut at two points: three objects, the same curve
+    ob = bezier_curve("SC", [(0, 900, 0), (2, 901, 0.5), (4, 900.5, -0.3), (6, 902, 0.2),
+                             (8, 901, 0)])
+    ob.location = (1.0, 0.0, 0.5)
+    mat = bpy.data.materials.new("SCmat")
+    ob.data.materials.append(mat)
+    ob.data.bevel_depth = 0.01
+    ctx.view_layer.update()
+    before = read_spline(ob, 0)
+    size = float(np.ptp(before[0], 0).max())
+    names = {o.name for o in bpy.data.objects}
+    edit_select(ob, {1, 3})
+    assert bpy.ops.spline_surface.split_curve_points() == {'FINISHED'}
+    assert ctx.mode == 'EDIT_CURVE'                       # stays in edit mode
+    bpy.ops.object.mode_set(mode='OBJECT')
+    new = [o for o in bpy.data.objects if o.name not in names]
+    assert len(new) == 2 and all(o.type == 'CURVE' for o in new), [o.name for o in new]
+    pieces = [ob] + sorted(new, key=lambda o: o.name)
+    assert [len(o.data.splines[0].bezier_points) for o in pieces] == [2, 3, 2]
+    assert _pieces_cover(before, pieces) < 1e-5 * size, _pieces_cover(before, pieces)
+    # and exactly: the pieces carry the very same points and handles
+    got = [read_spline(o, 0) for o in pieces]
+    for k, run in enumerate(([0, 1], [1, 2, 3], [3, 4])):
+        for j in range(3):
+            assert np.array_equal(got[k][j], before[j][run]), (k, j, got[k][j] - before[j][run])
+    for o in new:                                         # a copy of the original object
+        assert o.data.materials[0] is mat and abs(o.data.bevel_depth - 0.01) < 1e-9
+        assert np.allclose(np.array(o.matrix_world), np.array(ob.matrix_world))
+        assert set(o.users_collection) == set(ob.users_collection)
+    # the cut point is the end of one piece and the start of the next, exactly
+    assert np.array_equal(read_spline(ob, 0)[0][-1], read_spline(pieces[1], 0)[0][0])
+
+    # only an end selected: nothing to cut
+    names = {o.name for o in bpy.data.objects}
+    edit_select(ob, {0})
+    assert bpy.ops.spline_surface.split_curve_points() == {'CANCELLED'}
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert {o.name for o in bpy.data.objects} == names
+
+    # a closed curve cut at one point: it opens there, no new object
+    ring = bezier_curve("SR", [(3 * np.cos(a), 910 + 3 * np.sin(a), 0.0)
+                               for a in np.linspace(0, 2 * np.pi, 6, endpoint=False)])
+    ring.data.splines[0].use_cyclic_u = True
+    ctx.view_layer.update()
+    rb = read_spline(ring, 0)
+    names = {o.name for o in bpy.data.objects}
+    edit_select(ring, {2})
+    assert bpy.ops.spline_surface.split_curve_points() == {'FINISHED'}
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert {o.name for o in bpy.data.objects} == names
+    sp = ring.data.splines[0]
+    assert not sp.use_cyclic_u and len(sp.bezier_points) == 7
+    assert np.allclose(read_spline(ring, 0)[0][0], rb[0][2])
+    assert _pieces_cover(rb, [ring]) < 1e-5 * 6.0
+
+    # a curve a Coons patch was made from: the patch is frozen, its shape kept
+    loop = [bezier_curve("SQ0", [(0, 920, 0), (1, 920, 0.3), (2, 920, 0)]),
+            bezier_curve("SQ1", [(2, 920, 0), (2, 921, 0.2), (2, 922, 0)]),
+            bezier_curve("SQ2", [(2, 922, 0), (1, 922, -0.2), (0, 922, 0)]),
+            bezier_curve("SQ3", [(0, 922, 0), (0, 921, 0.1), (0, 920, 0)])]
+    ctx.view_layer.update()
+    select(loop)
+    assert bpy.ops.spline_surface.coons() == {'FINISHED'}
+    coons = ctx.active_object
+    net0 = world_net(coons)[0].copy()
+    assert json.loads(coons[META_KEY])["method"] == "coons"
+    edit_select(loop[0], {1})
+    assert bpy.ops.spline_surface.split_curve_points() == {'FINISHED'}
+    bpy.ops.object.mode_set(mode='OBJECT')
+    meta = json.loads(coons[META_KEY])
+    assert meta["method"] == "raw", meta["method"]          # frozen: reads no curve now
+    ctx.view_layer.update()
+    assert np.abs(world_net(coons)[0] - net0).max() < 1e-9
+    assert len(loop[0].data.splines[0].bezier_points) == 2
+    print("split curve points ok")
+
+
 def curve_shaping_ops():
     """Constrained Move (normal, keep G2), Make G2 and Refit Curve through Blender."""
     from spline_surface.core.curvesmooth import frame, make_all_g2, point_state
@@ -577,6 +683,7 @@ def curve_marks_and_panel():
                 "spline_surface.two_view_curve", "spline_surface.curve_fillet",
                 "spline_surface.offset_curve", "spline_surface.extend_curve"} <= ops, ops
         assert ("spline_surface.constrained_move" in ops) == (mode == 'EDIT')
+        assert ("spline_surface.split_curve_points" in ops) == (mode == 'EDIT')
     bpy.ops.object.mode_set(mode='OBJECT')
     print("curve marks and panel OK")
 
@@ -2693,6 +2800,7 @@ def run():
     deferred_rebuilds()
     duplicate_edges_to_coons()
     curve_points_keep_shape()
+    split_curve_points()
     curve_shaping_ops()
     curve_attach_ends()
     curve_marks_and_panel()

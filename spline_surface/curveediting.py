@@ -10,6 +10,8 @@
       as the mouse moves, like Vertex Slide on a mesh.
   Dissolve Points (edit mode): remove the selected points, refitting the
       curve so it keeps its shape and its neighbours' tangents.
+  Split Points (edit mode; K in Curve Points): cut the curve at points into
+      separate curve objects, its shape untouched (split_curves).
 
 Edited splines get ALIGNED / FREE handles: Blender recomputes AUTO and VECTOR
 handles from the neighbours, which would undo the edit.
@@ -23,7 +25,7 @@ from mathutils.geometry import intersect_line_plane
 
 from . import pick
 from .core.curvepoint import (arc_param, arc_table, dissolve_point, insert_point, nearest,
-                              point_at, segments, slide_point)
+                              point_at, segments, slide_point, split_runs)
 from .core.curvepull import chain_plane, pull_curve, pull_gain, smooth_points
 from .core.softpull import PROFILES
 
@@ -191,7 +193,8 @@ class _CurveTool(pick.ModalPicker):
                       "(Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, "
                       "V / P / X / Y / Z: view plane / the curve's own plane / an axis). Drag a "
                       "point: slide it along the curve (Shift+drag: pull it). Ctrl+click a point: remove it, keeping "
-                      "the shape. Ctrl+Z takes back one edit, Enter keeps them, Esc drops all")
+                      "the shape. K over a curve or a point: cut the curve there (into separate "
+                      "curves on Enter). Ctrl+Z takes back one edit, Enter keeps them, Esc drops all")
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -208,6 +211,8 @@ class _CurveTool(pick.ModalPicker):
             return {'CANCELLED'}
         self._orig = {n: snapshot(bpy.data.objects[n]) for n in self._obs}
         self._history = []          # strokes: [[(object name, snapshot before)], ...]
+        self._marks = set()         # cuts to make on Enter: {((object name, spline), anchor)}
+        self._mark_history = []     # the marks before each stroke (Ctrl+Z)
         self._chains = {}
         self._read_all()
         size = max((float(np.ptp(c[0], axis=0).max()) for c in self._chains.values()), default=1.0)
@@ -251,9 +256,11 @@ class _CurveTool(pick.ModalPicker):
                  if self._for_pull else
                  "Curve Points (%d edits): click curve: add point   drag curve: pull   drag point: ")
         context.area.header_text_set(
-            (title + "slide (an end: move, S snap %s)   Ctrl+click point: remove   Wheel: range %.3g   "
-             "F: %s   E: ends %s   N: crossings %s   V/P/X/Y/Z: %s   Ctrl+Z / Enter / Esc%s")
-            % (len(self._history), "on" if self._snap else "off", self._radius,
+            (title + "slide (an end: move, S snap %s)   Ctrl+click point: remove   K: cut here%s   "
+             "Wheel: range %.3g   F: %s   E: ends %s   N: crossings %s   V/P/X/Y/Z: %s   "
+             "Ctrl+Z / Enter / Esc%s")
+            % (len(self._history), "on" if self._snap else "off",
+               " (%d)" % len(self._marks) if self._marks else "", self._radius,
                self._profile.lower(), "pinned" if self._pin else "free",
                "follow" if self._net else "stay", move, self._note))
 
@@ -285,6 +292,10 @@ class _CurveTool(pick.ModalPicker):
         for key, (A, L, R, cyc) in self._chains.items():
             for a in A:
                 out.append((_cross(a, self._mark_size), pick.COLOR_EDGE, 2.0))
+        for key, i in self._marks:          # cuts to make on Enter
+            if key in self._chains and i < len(self._chains[key][0]):
+                out.append((_cut_mark(self._chains[key][0][i], self._mark_size * 1.8),
+                            pick.COLOR_SELECTED, 3.0))
         hover = self._hover
         if self._pull:
             for run in self._reach(self._pull["key"], self._pull["t"]):
@@ -308,8 +319,9 @@ class _CurveTool(pick.ModalPicker):
         elif kind == 'POINT':
             text = ("drag: pull   Shift+drag: slide   Ctrl+click: remove" if self._point_pulls() else
                     "drag: slide   Shift+drag: pull   Ctrl+click: remove")
+            text += "   K: %s" % ("no cut here" if (key, i) in self._marks else "cut here")
         else:
-            text = "click: add a point   drag: pull"
+            text = "click: add a point   drag: pull   K: cut here"
         return text, p
 
     # ------------------------------------------------------------ picking
@@ -361,6 +373,7 @@ class _CurveTool(pick.ModalPicker):
     # ------------------------------------------------------------ history
     def _begin(self):
         self._history.append([])
+        self._mark_history.append(set(self._marks))
 
     def _touch(self, name):
         """Remember the object's state before the current stroke first changes it."""
@@ -375,6 +388,7 @@ class _CurveTool(pick.ModalPicker):
             ob = bpy.data.objects.get(name)
             if ob is not None:
                 restore(ob, snap)
+        self._marks = self._mark_history.pop()
         self._read_all()
         self._hover = None
         self._note = "   (undone)"
@@ -392,12 +406,14 @@ class _CurveTool(pick.ModalPicker):
         A, L, R, cyc = self._chains[key]
         A2, L2, R2, i = insert_point(A, L, R, t, cyc)
         if len(A2) == len(A):
-            return
+            return None                 # on an anchor already
         self._begin()
         self._touch(name)
         write_spline(bpy.data.objects[name], idx, A2, L2, R2, inserted=i)
+        self._shift_marks(key, i, +1)
         self._note = "   (point added, shape unchanged)"
         self._read_all()
+        return i
 
     def _dissolve(self, context, key, i):
         name, idx = key
@@ -409,8 +425,57 @@ class _CurveTool(pick.ModalPicker):
         self._begin()
         self._touch(name)
         write_spline(bpy.data.objects[name], idx, A2, L2, R2, removed=i)
+        self._shift_marks(key, i, -1)
         self._note = "   (point removed, shape off by %.3g)" % err
         self._read_all()
+
+    # ------------------------------------------------------------ cut (K)
+    def _shift_marks(self, key, i, step):
+        """Keep the cut marks on their points when anchor i of `key` is added
+        (step +1) or removed (-1: a mark on that point goes with it)."""
+        out = set()
+        for k, j in self._marks:
+            if k != key or j < i:
+                out.add((k, j))
+            elif step > 0:
+                out.add((k, j + 1))
+            elif j > i:
+                out.add((k, j - 1))
+        self._marks = out
+
+    def _toggle_cut(self, context, mouse):
+        """K: mark (or unmark) a cut at the point under the mouse; on a curve, add
+        a point there first (exact, the shape does not change)."""
+        hover = self._pick(context, mouse)
+        if hover is None:
+            return
+        kind, key, where, _ = hover
+        if kind == 'CURVE':
+            i = self._insert(context, key, where)    # a stroke of its own
+            if i is None:                            # right on an anchor
+                A, L, R, cyc = self._chains[key]
+                i = int(round(where)) % len(A)
+                if not cyc and i in (0, len(A) - 1):
+                    self._note = "   (an end: nothing to cut there)"
+                    return
+                self._begin()
+            self._marks.add((key, i))
+        elif self._is_end(hover):
+            self._note = "   (an end: nothing to cut there)"
+            return
+        else:
+            self._begin()
+            self._marks ^= {(key, where)}
+        self._note = "   (%d cut(s) on Enter)" % len(self._marks)
+        self._hover = self._pick(context, mouse)
+
+    def _cuts(self):
+        """The marked cuts as {key: [anchors]} for split_curves (made on Enter)."""
+        cuts = {}
+        for key, i in self._marks:
+            if key in self._chains:
+                cuts.setdefault(key, []).append(i)
+        return cuts
 
     # ------------------------------------------------------------ slide
     def _start_slide(self, context):
@@ -559,6 +624,7 @@ class _CurveTool(pick.ModalPicker):
             A2, L2, R2, i = insert_point(A, L, R, t, cyc)
             if len(A2) != len(A):
                 write_spline(bpy.data.objects[key[0]], key[1], A2, L2, R2, inserted=i)
+                self._shift_marks(key, i, +1)
                 A, L, R, t, added = A2, L2, R2, float(i), True
                 self._chains[key] = (A, L, R, cyc)
         plane = chain_plane(A, L, R)
@@ -664,7 +730,15 @@ class _CurveTool(pick.ModalPicker):
         busy = self._slide or self._pull or self._endmove
         if event.type in {'RET', 'NUMPAD_ENTER', 'SPACE'} and event.value == 'PRESS' and not busy:
             self._finish(context)
+            cuts = self._cuts()
+            if cuts:
+                split_report(self, *split_curves(context, cuts))
             return {'FINISHED'} if self._history else {'CANCELLED'}
+        if event.type == 'K' and event.value == 'PRESS' and not busy and self._press is None:
+            self._toggle_cut(context, mouse)
+            self._header(context)
+            context.area.tag_redraw()
+            return {'RUNNING_MODAL'}
         if event.type == 'Z' and event.ctrl and event.value == 'PRESS' and not busy:
             self._undo(context)
             self._header(context)
@@ -744,6 +818,14 @@ def _cross(p, size):
     s = max(size, 1e-6)
     return np.array([p - (s, 0, 0), p + (s, 0, 0), p, p - (0, s, 0), p + (0, s, 0), p,
                      p - (0, 0, s), p + (0, 0, s)])
+
+
+def _cut_mark(p, size):
+    """A diamond round a point marked for cutting (one line)."""
+    p = np.asarray(p, float)
+    s = max(size, 1e-6)
+    return np.array([p + (s, 0, 0), p + (0, s, 0), p - (s, 0, 0), p - (0, s, 0), p + (s, 0, 0),
+                     p + (0, 0, s), p - (s, 0, 0), p - (0, 0, s), p + (s, 0, 0)])
 
 
 def _seg_dist(scr, m):
@@ -904,11 +986,158 @@ class SS_OT_dissolve_curve_points(bpy.types.Operator):
         return {'FINISHED'}
 
 
+# ---------------------------------------------------------------- split
+def _end_handles(p):
+    """A snapshot point that becomes a piece's end, its handles kept where they
+    are: Blender recomputes AUTO and VECTOR handles from the neighbouring
+    points, and an end has one neighbour fewer, so those turn FREE (the inner
+    points keep their neighbours, so they keep their types and handles)."""
+    p = dict(p)
+    for side in ("handle_left_type", "handle_right_type"):
+        if p[side] in {'AUTO', 'VECTOR'}:
+            p[side] = 'FREE'
+    return p
+
+
+def split_curves(context, cuts):
+    """Cut Bezier splines at anchors into separate curve objects.
+
+    cuts: {(object name, spline index): [anchor indices]}. The points and
+    handles are copied as they are (core.curvepoint.split_runs), so the shape
+    does not change at all. The piece with the spline's start stays in its
+    object (the name the recipes know); every other piece becomes a new
+    object, a copy of it (place, parent, collections, material, bevel,
+    modifiers). Patch recipes read a curve object's first spline; when that one
+    is cut they could no longer read the whole curve, so those patches are
+    frozen first as they are, as Split Patch does. Works from object or edit
+    mode (and stays in it).
+    Returns (new object names, frozen patch names, skipped curve names,
+    number of splines cut).
+    """
+    from .graph import dependency_graph
+    from .linked import CHAIN_KEY
+    from .recipe import META_KEY
+    from .splitting import _freeze
+    import json
+    was_edit = context.mode == 'EDIT_CURVE'
+    if was_edit:
+        bpy.ops.object.mode_set(mode='OBJECT')
+    by_ob = {}
+    for (name, idx), pts in cuts.items():
+        by_ob.setdefault(name, {})[idx] = pts
+    made, frozen, skipped, kept, count = [], [], [], [], 0
+    down = dependency_graph()
+    for name, per_spline in by_ob.items():
+        ob = bpy.data.objects.get(name)
+        if ob is None or ob.type != 'CURVE':
+            continue
+        if CHAIN_KEY in ob:            # follows a patch edge: its points are not its own
+            skipped.append(name)
+            continue
+        snap = snapshot(ob)
+        stay, extra, cut, first_cut = [], [], 0, False
+        for idx, d in enumerate(snap):
+            runs = []
+            if idx in per_spline and d["type"] == 'BEZIER':
+                runs = split_runs(len(d["points"]), per_spline[idx], d.get("use_cyclic_u", False))
+            if not runs:
+                stay.append(d)
+                continue
+            cut += 1
+            first_cut = first_cut or idx == 0
+            for j, run in enumerate(runs):
+                piece = {k: v for k, v in d.items() if k != "points"}
+                piece["use_cyclic_u"] = False
+                piece["points"] = [dict(d["points"][i]) for i in run]
+                piece["points"][0] = _end_handles(piece["points"][0])
+                piece["points"][-1] = _end_handles(piece["points"][-1])
+                (stay if j == 0 else extra).append(piece)
+        if not cut:
+            continue                    # nothing to cut here (only end points picked)
+        count += cut
+        # recipes read a curve object's first spline: only cutting that one
+        # changes what they would read
+        for dep in sorted(down.get(name, ()) if first_cut else ()):
+            dob = bpy.data.objects.get(dep)
+            if dob is None or dob.type != 'SURFACE' or META_KEY not in dob:
+                continue
+            try:
+                _freeze(dob, json.loads(dob[META_KEY]))
+                frozen.append(dep)
+            except (ValueError, TypeError, KeyError):
+                pass
+        for piece in extra:
+            new = ob.copy()
+            new.data = ob.data.copy()
+            restore(new, [piece])
+            for coll in ob.users_collection:
+                coll.objects.link(new)
+            made.append(new.name)
+        if ob.data.users > 1:           # shared data: the others keep the whole curve
+            ob.data = ob.data.copy()
+        restore(ob, stay)
+        kept.append(name)
+    for o in context.view_layer.objects:
+        if o.name in kept or o.name in made:
+            o.select_set(True)
+    if kept:
+        context.view_layer.objects.active = bpy.data.objects[kept[0]]
+    if was_edit:
+        bpy.ops.object.mode_set(mode='EDIT')
+    return made, frozen, skipped, count
+
+
+def split_report(op, made, frozen, skipped, count):
+    """The one-line report of a split (op: the operator)."""
+    if not count and not skipped:
+        op.report({'WARNING'}, "Nothing split: pick points inside a curve (not its ends)")
+        return
+    msg = "Split %d curve(s): %d new curve object(s), shape unchanged" % (count, len(made))
+    if frozen:
+        msg += ". Frozen %d patch(es) that read them (kept as they are): %s" % (
+            len(frozen), ", ".join(frozen[:4]) + (" ..." if len(frozen) > 4 else ""))
+    if skipped:
+        msg += ". Not split (follows a patch edge): %s" % ", ".join(skipped)
+    op.report({'WARNING'} if frozen or skipped else {'INFO'}, msg)
+
+
+class SS_OT_split_curve_points(bpy.types.Operator):
+    bl_idname = "spline_surface.split_curve_points"
+    bl_label = "Split Points"
+    bl_description = ("Cut the curve at the selected points into separate curve objects; the "
+                      "shape does not change (the points become the pieces' ends). A closed "
+                      "curve cut at one point opens there. Patches made from the curve are kept "
+                      "as they are (frozen), as Split Patch does")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'EDIT_CURVE'
+
+    def execute(self, context):
+        sel = selected_points(context)
+        if not sel:
+            self.report({'ERROR'}, "Select curve points to split at")
+            return {'CANCELLED'}
+        cuts = {}
+        for (name, idx), pts in sel.items():
+            sp = bpy.data.objects[name].data.splines[idx]
+            if split_runs(len(sp.bezier_points), pts, sp.use_cyclic_u):
+                cuts[(name, idx)] = pts
+        if not cuts:
+            split_report(self, [], [], [], 0)
+            return {'CANCELLED'}
+        made, frozen, skipped, count = split_curves(context, cuts)
+        split_report(self, made, frozen, skipped, count)
+        return {'FINISHED'} if count else {'CANCELLED'}
+
+
 def _context_menu(self, context):
     layout = self.layout
     layout.separator()
     layout.operator("spline_surface.slide_curve_points")
     layout.operator("spline_surface.dissolve_curve_points")
+    layout.operator("spline_surface.split_curve_points")
     layout.operator("spline_surface.constrained_move")
     layout.operator("spline_surface.make_g2")
     layout.operator("spline_surface.refit_curve")
@@ -960,4 +1189,4 @@ class SS_OT_curve_pull(_CurveTool, bpy.types.Operator):
 
 
 classes = (SS_OT_curve_points, SS_OT_curve_pull, SS_OT_slide_curve_points,
-           SS_OT_dissolve_curve_points)
+           SS_OT_dissolve_curve_points, SS_OT_split_curve_points)

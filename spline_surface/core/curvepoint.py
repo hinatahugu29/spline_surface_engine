@@ -302,3 +302,32 @@ def arc_param(A, L, R, t, ds, cyclic=False):
     else:
         s0 = float(np.clip(s0, 0.0, total))
     return float(np.interp(s0, s, tt))
+
+
+# ---------------------------------------------------------------- split
+def split_runs(n, cuts, cyclic=False):
+    """Anchor indices of the pieces when a chain of n anchors is cut at the
+    anchors `cuts`: each piece runs from one cut to the next, the cut anchor
+    ending one piece and starting the next, so every segment stays exactly as
+    it was. An open chain ignores cuts at its ends; a cyclic one cut at k
+    anchors falls into k open pieces (one cut: a single piece from that anchor
+    all the way round to itself). Returns [] if nothing is cut."""
+    if cyclic:
+        cs = sorted({int(c) % n for c in cuts})
+        out = []
+        for j, c in enumerate(cs):
+            span = (cs[(j + 1) % len(cs)] - c) % n or n
+            out.append([(c + m) % n for m in range(span + 1)])
+        return out
+    inner = sorted({int(c) for c in cuts if 0 < int(c) < n - 1})
+    if not inner:
+        return []
+    bounds = [0] + inner + [n - 1]
+    return [list(range(a, b + 1)) for a, b in zip(bounds[:-1], bounds[1:])]
+
+
+def split_chain(A, L, R, cuts, cyclic=False):
+    """The pieces (A, L, R) of a chain cut at anchors `cuts` (split_runs): open
+    chains with the very same points and handles."""
+    A, L, R = (np.asarray(x, float) for x in (A, L, R))
+    return [(A[r], L[r], R[r]) for r in split_runs(len(A), cuts, cyclic)]

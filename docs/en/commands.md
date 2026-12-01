@@ -37,14 +37,15 @@ This page is generated from the add-on's source, so it always matches the curren
 
 ## Curves
 
-Curve editing. In Edit Mode, Slide, Dissolve and Constrained Move are added
+Curve editing. In Edit Mode, Slide, Dissolve, Split and Constrained Move are added
 
 | Group | Button | Operator | Mode | Type | Shown | Description |
 |---|---|---|---|---|---|---|
 | Points (shape kept) | Curve Pull | `curve_pull` | Object / Edit | Viewport | Always | Grab anywhere on a curve and drag: that spot follows the mouse and the curve bends smoothly around it (a point is added there first if none is free nearby). Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, V / P / X / Y / Z: view plane / the curve's own plane / an axis. Dragging a point pulls too (Shift+drag slides it along the curve). Also adds and removes points like Curve Points. Ctrl+Z takes back one pull, Enter keeps, Esc drops all |
-| Points (shape kept) | Curve Points | `curve_points` | Object / Edit | Viewport | Always | Edit Bezier curves in the viewport. Click on a curve: add a point (the shape does not change). Drag on a curve: pull it, the rest follows softly (Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, V / P / X / Y / Z: view plane / the curve's own plane / an axis). Drag a point: slide it along the curve (Shift+drag: pull it). Ctrl+click a point: remove it, keeping the shape. Ctrl+Z takes back one edit, Enter keeps them, Esc drops all |
+| Points (shape kept) | Curve Points | `curve_points` | Object / Edit | Viewport | Always | Edit Bezier curves in the viewport. Click on a curve: add a point (the shape does not change). Drag on a curve: pull it, the rest follows softly (Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, V / P / X / Y / Z: view plane / the curve's own plane / an axis). Drag a point: slide it along the curve (Shift+drag: pull it). Ctrl+click a point: remove it, keeping the shape. K over a curve or a point: cut the curve there (into separate curves on Enter). Ctrl+Z takes back one edit, Enter keeps them, Esc drops all |
 | Points (shape kept) | Slide | `slide_curve_points` | Curve Edit | Viewport | In Curve Edit Mode | Slide the selected curve points along the curve, keeping its shape (like Vertex Slide on a mesh). Move the mouse, click or Enter to keep, right-click or Esc to cancel |
 | Points (shape kept) | Dissolve | `dissolve_curve_points` | Curve Edit | Instant | In Curve Edit Mode | Remove the selected curve points and refit the curve to keep its shape; the neighbouring points keep their tangents (stays G1) |
+| Points (shape kept) | Split | `split_curve_points` | Curve Edit | Instant | In Curve Edit Mode | Cut the curve at the selected points into separate curve objects; the shape does not change (the points become the pieces' ends). A closed curve cut at one point opens there. Patches made from the curve are kept as they are (frozen), as Split Patch does |
 | Points (shape kept) | Constrained Move | `constrained_move` | Curve Edit | Viewport | In Curve Edit Mode | Move the selected curve points along their own tangent (T), normal towards the bend (N) or binormal (B), or change only their handle lengths (H). K keeps G2 where the curve was G2. Shift: finer |
 | Smooth | Make G2 | `make_g2` | Object / Edit | Instant | Always | Make curve points G2 (the same curvature on both sides) by changing only their handle lengths; directions and positions stay. Edit mode: the selected points; object mode: every point of the selected curves. Corners, inflections and points next to a straight side are left (reported) |
 | Smooth | Refit Curve | `refit_curve` | Object / Edit | Instant | Always | Rebuild curves with fewer (or more) points along the same shape: the fewest points within a tolerance, or a given count. Corners and ends stay. Edit mode: the splines with a selected point; object mode: the selected curves |
@@ -149,6 +150,7 @@ Curve editing. In Edit Mode, Slide, Dissolve and Constrained Move are added
 | 3D Viewport → Add → Surface (Object Mode) | Add Curve Grid | `add_curve_grid` | Object | Instant |
 | Curve Edit Mode → right-click menu | Slide Points | `slide_curve_points` | Curve Edit | Viewport |
 | Curve Edit Mode → right-click menu | Dissolve Points | `dissolve_curve_points` | Curve Edit | Instant |
+| Curve Edit Mode → right-click menu | Split Points | `split_curve_points` | Curve Edit | Instant |
 | Curve Edit Mode → right-click menu | Constrained Move | `constrained_move` | Curve Edit | Viewport |
 | Curve Edit Mode → right-click menu | Make G2 | `make_g2` | Object / Edit | Instant |
 | Curve Edit Mode → right-click menu | Refit Curve | `refit_curve` | Object / Edit | Instant |
@@ -166,4 +168,4 @@ Called from inside other tools, or shown as a button within a row of results.
 |---|---|---|
 | (none: every operator is in a panel or menu) | | |
 
-Total: 79 operators (79 in panels and menus)
+Total: 80 operators (80 in panels and menus)

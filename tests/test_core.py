@@ -1949,6 +1949,51 @@ def test_curve_insert_and_dissolve():
         assert j == 2 and len(A4) == len(A)
 
 
+def test_curve_split():
+    """Split Curve: the pieces are the old segments themselves (v0.90.0)."""
+    from core.curvepoint import insert_point, point_at, segments, split_chain, split_runs
+
+    def same_shape(A, L, R, cyclic, pieces):
+        # piece by piece, densely, against the matching stretch of the original
+    # (the very same control points: equal up to rounding the parameter)
+        m = segments(len(A), cyclic)
+        out = []
+        for (a, l, r) in pieces:
+            k = len(a) - 1
+            u = np.linspace(0, k, 50 * k + 1)
+            # where this piece starts on the original: the anchor equal to its first point
+            i0 = int(np.argmin(np.linalg.norm(A - a[0], axis=1)))
+            t = (i0 + u) % m if cyclic else i0 + u
+            out.append(np.abs(point_at(a, l, r, u) - point_at(A, L, R, t, cyclic)).max())
+        return max(out)
+
+    # open: cut at two inner points -> three pieces sharing the cut points
+    A, L, R = _smooth_chain(n=7)
+    assert split_runs(7, [2, 4]) == [[0, 1, 2], [2, 3, 4], [4, 5, 6]]
+    pieces = split_chain(A, L, R, [4, 2])
+    assert len(pieces) == 3 and same_shape(A, L, R, False, pieces) < 1e-12
+    assert sum(len(p[0]) - 1 for p in pieces) == segments(len(A), False)
+    # the ends are no place to cut: ignored, and nothing at all when only they are picked
+    assert split_runs(7, [0, 6]) == [] and split_chain(A, L, R, [0, 6]) == []
+    assert len(split_chain(A, L, R, [0, 3, 6])) == 2
+    # cyclic, one cut: one open piece from that point all the way round to it
+    A, L, R = _smooth_chain(cyclic=True)
+    n = len(A)
+    (a, l, r), = split_chain(A, L, R, [3], True)
+    assert len(a) == n + 1 and np.array_equal(a[0], a[-1]) and np.array_equal(a[0], A[3])
+    assert same_shape(A, L, R, True, [(a, l, r)]) < 1e-12
+    # cyclic, three cuts: three pieces covering every segment once
+    pieces = split_chain(A, L, R, [5, 1, 3], True)
+    assert [len(p[0]) for p in pieces] == [3, 3, n - 4 + 1]
+    assert sum(len(p[0]) - 1 for p in pieces) == n and same_shape(A, L, R, True, pieces) < 1e-12
+    # after a shape-keeping inserted point (Curve Points), cutting there keeps the shape too
+    A, L, R = _smooth_chain(n=5)
+    A2, L2, R2, i = insert_point(A, L, R, 1.4)
+    pieces = split_chain(A2, L2, R2, [i])
+    assert len(pieces) == 2 and _off(A, L, R, False, *pieces[0]) < 1e-9
+    assert _off(A, L, R, False, *pieces[1]) < 1e-9
+
+
 def test_curve_dissolve_keeps_neighbours():
     from core.curvepoint import _out_dir, dissolve_point
     A, L, R = _smooth_chain(n=8)

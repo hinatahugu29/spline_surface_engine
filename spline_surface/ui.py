@@ -198,6 +198,7 @@ class SS_PT_curves(_SubPanel, bpy.types.Panel):
             row = col.row(align=True)
             row.operator("spline_surface.slide_curve_points", icon='ARROW_LEFTRIGHT', text="Slide")
             row.operator("spline_surface.dissolve_curve_points", icon='X', text="Dissolve")
+            row.operator("spline_surface.split_curve_points", icon='MOD_EDGESPLIT', text="Split")
             col.operator("spline_surface.constrained_move", icon='ORIENTATION_NORMAL')
         col = layout.column(align=True)
         col.label(text="Smooth:")

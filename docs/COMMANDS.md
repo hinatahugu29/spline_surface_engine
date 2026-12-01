@@ -33,14 +33,15 @@
 
 ## Curves
 
-カーブ編集（v0.83〜）。編集モードでは Slide・Dissolve・Constrained Move が加わる
+カーブ編集（v0.83〜）。編集モードでは Slide・Dissolve・Split・Constrained Move が加わる
 
 | まとまり | ボタン | 操作 | モード | 種類 | 出るとき | 説明 | 確認 |
 |---|---|---|---|---|---|---|---|
 | Points (shape kept) | Curve Pull | `curve_pull` | オブジェクト／編集 | ビュー | いつも | Grab anywhere on a curve and drag: that spot follows the mouse and the curve bends smoothly around it (a point is added there first if none is free nearby). Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, V / P / X / Y / Z: view plane / the curve's own plane / an axis. Dragging a point pulls too (Shift+drag slides it along the curve). Also adds and removes points like Curve Points. Ctrl+Z takes back one pull, Enter keeps, Esc drops all | |
-| Points (shape kept) | Curve Points | `curve_points` | オブジェクト／編集 | ビュー | いつも | Edit Bezier curves in the viewport. Click on a curve: add a point (the shape does not change). Drag on a curve: pull it, the rest follows softly (Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, V / P / X / Y / Z: view plane / the curve's own plane / an axis). Drag a point: slide it along the curve (Shift+drag: pull it). Ctrl+click a point: remove it, keeping the shape. Ctrl+Z takes back one edit, Enter keeps them, Esc drops all | |
+| Points (shape kept) | Curve Points | `curve_points` | オブジェクト／編集 | ビュー | いつも | Edit Bezier curves in the viewport. Click on a curve: add a point (the shape does not change). Drag on a curve: pull it, the rest follows softly (Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, V / P / X / Y / Z: view plane / the curve's own plane / an axis). Drag a point: slide it along the curve (Shift+drag: pull it). Ctrl+click a point: remove it, keeping the shape. K over a curve or a point: cut the curve there (into separate curves on Enter). Ctrl+Z takes back one edit, Enter keeps them, Esc drops all | |
 | Points (shape kept) | Slide | `slide_curve_points` | カーブの編集モード | ビュー | カーブの編集モードのとき | Slide the selected curve points along the curve, keeping its shape (like Vertex Slide on a mesh). Move the mouse, click or Enter to keep, right-click or Esc to cancel | |
 | Points (shape kept) | Dissolve | `dissolve_curve_points` | カーブの編集モード | 即時 | カーブの編集モードのとき | Remove the selected curve points and refit the curve to keep its shape; the neighbouring points keep their tangents (stays G1) | |
+| Points (shape kept) | Split | `split_curve_points` | カーブの編集モード | 即時 | カーブの編集モードのとき | Cut the curve at the selected points into separate curve objects; the shape does not change (the points become the pieces' ends). A closed curve cut at one point opens there. Patches made from the curve are kept as they are (frozen), as Split Patch does | |
 | Points (shape kept) | Constrained Move | `constrained_move` | カーブの編集モード | ビュー | カーブの編集モードのとき | Move the selected curve points along their own tangent (T), normal towards the bend (N) or binormal (B), or change only their handle lengths (H). K keeps G2 where the curve was G2. Shift: finer | |
 | Smooth | Make G2 | `make_g2` | オブジェクト／編集 | 即時 | いつも | Make curve points G2 (the same curvature on both sides) by changing only their handle lengths; directions and positions stay. Edit mode: the selected points; object mode: every point of the selected curves. Corners, inflections and points next to a straight side are left (reported) | |
 | Smooth | Refit Curve | `refit_curve` | オブジェクト／編集 | 即時 | いつも | Rebuild curves with fewer (or more) points along the same shape: the fewest points within a tolerance, or a given count. Corners and ends stay. Edit mode: the splines with a selected point; object mode: the selected curves | |
@@ -145,6 +146,7 @@
 | 3D ビュー → Add → Surface（オブジェクトモード） | Add Curve Grid | `add_curve_grid` | オブジェクト | 即時 | |
 | カーブの編集モード → 右クリックメニュー | Slide Points | `slide_curve_points` | カーブの編集モード | ビュー | |
 | カーブの編集モード → 右クリックメニュー | Dissolve Points | `dissolve_curve_points` | カーブの編集モード | 即時 | |
+| カーブの編集モード → 右クリックメニュー | Split Points | `split_curve_points` | カーブの編集モード | 即時 | |
 | カーブの編集モード → 右クリックメニュー | Constrained Move | `constrained_move` | カーブの編集モード | ビュー | |
 | カーブの編集モード → 右クリックメニュー | Make G2 | `make_g2` | オブジェクト／編集 | 即時 | |
 | カーブの編集モード → 右クリックメニュー | Refit Curve | `refit_curve` | オブジェクト／編集 | 即時 | |
@@ -162,4 +164,4 @@
 |---|---|---|
 | （なし：すべての操作がパネルかメニューに出ています） | | |
 
-合計：79 の操作（パネル・メニューに出るもの 79）
+合計：80 の操作（パネル・メニューに出るもの 80）

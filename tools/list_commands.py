@@ -48,8 +48,8 @@ CONDITIONS = {
 }
 
 PANEL_NOTES = {
-    "SS_PT_curves": ("カーブ編集（v0.83〜）。編集モードでは Slide・Dissolve・Constrained Move が加わる",
-                     "Curve editing. In Edit Mode, Slide, Dissolve and Constrained Move are added"),
+    "SS_PT_curves": ("カーブ編集（v0.83〜）。編集モードでは Slide・Dissolve・Split・Constrained Move が加わる",
+                     "Curve editing. In Edit Mode, Slide, Dissolve, Split and Constrained Move are added"),
 }
 
 MODES = {"both": ("オブジェクト／編集", "Object / Edit"), "edit": ("カーブの編集モード", "Curve Edit"),

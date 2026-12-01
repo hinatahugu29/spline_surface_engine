@@ -567,6 +567,68 @@ def s_es_check():
           moved > 0.2 and off < 5e-3 * size, (moved, off))
 
 
+# ---- Curve Points: K marks cuts, Enter splits, Esc leaves the curve whole
+def s_ck_setup():
+    from spline_surface.projecting import make_bezier_curve
+    ob = make_bezier_curve("CPk", np.array([(80, 0, 0), (82, 1.5, 0), (84, 0, 0), (86, 1.5, 0)],
+                                           float), bpy.context.collection)
+    ob.data.dimensions = '3D'
+    _focus([ob])
+    for o in bpy.context.scene.objects:
+        o.select_set(o is ob)
+    bpy.context.view_layer.objects.active = ob
+    bpy.context.view_layer.update()
+    S["ck0"] = _chain("CPk")
+    S["ck_names"] = {o.name for o in bpy.data.objects}
+
+
+def s_ck_esc():
+    win, area, region = view()
+    at = to_window(_chain_at("CPk", 1.5))
+    send('MOUSEMOVE', 'NOTHING', at)
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        log("curve points invoke (cut, esc)", bpy.ops.spline_surface.curve_points('INVOKE_DEFAULT'))
+    send('MOUSEMOVE', 'NOTHING', at)
+    press('K', at)
+    press('ESC', at)
+
+
+def s_ck_esc_check():
+    check("Curve Points: K then Esc leaves the curve whole",
+          {o.name for o in bpy.data.objects} == S["ck_names"] and len(_chain("CPk")[0]) == 4,
+          (len(_chain("CPk")[0]), sorted({o.name for o in bpy.data.objects} - S["ck_names"])))
+
+
+def s_ck_cut():
+    win, area, region = view()
+    on_curve, on_point = to_window(_chain_at("CPk", 1.5)), to_window(S["ck0"][0][1])
+    send('MOUSEMOVE', 'NOTHING', on_curve)
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        log("curve points invoke (cut)", bpy.ops.spline_surface.curve_points('INVOKE_DEFAULT'))
+    send('MOUSEMOVE', 'NOTHING', on_curve)
+    press('K', on_curve)                 # a point added there, marked
+    send('MOUSEMOVE', 'NOTHING', on_point)
+    press('K', on_point)                 # an existing point marked ...
+    press('K', on_point)                 # ... and unmarked
+    press('K', on_point)                 # ... and marked again
+    press('RET', on_point)
+
+
+def s_ck_cut_check():
+    new = sorted(o.name for o in bpy.data.objects if o.name not in S["ck_names"])
+    obs = [bpy.data.objects["CPk"]] + [bpy.data.objects[n] for n in new]
+    from spline_surface.core.curvepoint import nearest, point_at, segments
+    A, L, R, cyc = S["ck0"]
+    off = 0.0
+    for o in obs:
+        a, l, r, c = _chain(o.name)
+        for p in point_at(a, l, r, np.linspace(0, segments(len(a), c), 61), c):
+            off = max(off, nearest(A, L, R, p, cyc)[1])
+    counts = [len(_chain(o.name)[0]) for o in obs]
+    check("Curve Points: K marks cuts, Enter splits into curve objects, shape unchanged",
+          len(new) == 2 and counts == [2, 2, 3] and off < 1e-5, (new, counts, off))
+
+
 # ---- Curve Pull: drag on a curve; a crossing curve follows
 def _gap(a, b):
     """Closest distance between two curves: the nearest sample pair, then projected
@@ -897,6 +959,7 @@ STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust
          s_loft_setup, s_loft_clicks, s_loft_enter, s_loft_check, s_cp_setup, s_cp_insert, s_cp_insert_check, s_cp_slide, s_cp_slide_check,
          s_cp_dissolve, s_cp_dissolve_check, s_cp_undo_enter, s_cp_undo_check,
          s_es_setup, s_es_slide, s_es_check,
+         s_ck_setup, s_ck_esc, s_ck_esc_check, s_ck_cut, s_ck_cut_check,
          s_pull_setup, s_pull_drag, s_pull_check,
          s_cm_setup, s_cm_move, s_cm_check,
          s_snap_setup, s_snap_drag, s_snap_check,
