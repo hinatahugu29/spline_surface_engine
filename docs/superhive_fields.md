@@ -27,6 +27,9 @@ spline-surface
 Build smooth, car-body-style surfaces in Blender 5.x from curves, no NURBS knowledge needed. Join patches at G1/G2, check seams with Zebra and Seam Colors, and export one welded mesh.
 ```
 
+## 製品ファイル
+`py tools/build_zip.py` で作る `dist/spline_surface-x.y.z.zip` だけを上げる（文書とサンプルは同梱しない。説明書は GitHub Pages、サンプルは GitHub の `samples/` にあり、superhive_page.html の「What is included」でそう案内している）。
+
 ## Product Page Description
 `docs/superhive_page.html` の中身を、エディタの `</>`（コードビュー）に貼り付ける。
 先に `docs/images/` の hero_zebra / seam_colors / follow_arrows / body_zebra / diagnose を
