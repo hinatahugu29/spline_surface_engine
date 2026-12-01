@@ -128,7 +128,7 @@ GitHub の Issues か、ご連絡で受け付けます。
 
 
 ■ 更新履歴(抜粋)
-v0.89    Fill Hole の Quad Cap が筒と全周 G2 でつながるように(細長い楕円の筒や、斜めに切った筒でも波打たず、真ん中の面も均一に曲がる。細長い楕円の両端でも筒となめらかにつながる。急な斜め切りでもフタの内側の継ぎ目が G2)。新しい面の原点を面の中心に置き、原点から遠い所でも精度を保つ(古い面は Origin to Center の All で)。Split Patch の直後と作り直した後で形がずれる不具合、To Mesh で面積0の面ができる不具合を修正
+v0.89    Fill Hole の Quad Cap が筒と全周 G2 でつながるように(細長い楕円の筒や、斜めに切った筒でも波打たず、真ん中の面も均一に曲がる。細長い楕円の両端でも筒となめらかにつながる。急な斜め切りでもフタの内側の継ぎ目が G2 で、真ん中もへこまない)。新しい面の原点を面の中心に置き、原点から遠い所でも精度を保つ(古い面は Origin to Center の All で)。Split Patch の直後と作り直した後で形がずれる不具合、To Mesh で面積0の面ができる不具合を修正
 v0.88    Fill Hole に Quad Cap(筒の端を、真ん中の1枚と囲む4枚で塞ぐ。中心で面が集まらない)
 v0.87    Flip Normals(面を裏返す。作り直しても保つ)。Loft・Coons などの新しい面は視点の側を向く
 v0.83〜0.86  カーブ編集(Curves 欄):Curve Pull、Curve Points(点を足す・滑らせる・消す、カーブを引っぱる)、Constrained Move、Make G2、Refit Curve、Attach Curve Ends、Point Continuity、Two-View Curve、Curve Fillet、Offset Curve、Extend Curve

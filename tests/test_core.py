@@ -842,8 +842,12 @@ def test_fill_quad_cap():
     # rim to middle on the outer four before)
     # and slanted or saddle-shaped ends (v0.89.5; ripples along the outline
     # before, where the tube's cross tangent changes length around it)
+    # and very steep cuts, 45-50 deg (v0.89.9; the middle patch's curvature
+    # changed sign next to the middle: the pole stood about as low as the
+    # outline's highest point)
     for kw in (dict(ry=2.5), dict(ry=4.0), dict(cut=0.5), dict(saddle=0.3),
-               dict(quarters=8, cut=0.8), dict(quarters=8, saddle=0.3)):
+               dict(quarters=8, cut=0.8), dict(quarters=8, saddle=0.3),
+               dict(quarters=8, cut=1.0), dict(quarters=8, cut=1.2)):
         sides = [side_from_patch(P, (6, 6), 'V0') for P in _tube_ring(**kw)]
         for net, o in fill_patches(sides, 'G2', tol=3e-3, layout='QUAD'):
             w = waviness(net, o)

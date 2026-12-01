@@ -470,6 +470,7 @@ CORE_DEG = 5          # the dome's smooth core: a polynomial of this degree in (
 CORE_FIT_LO = 0.45    # fitted to the rough shape from this radius out,
 CORE_R0 = 0.35        # and the dome is the core alone inside this radius
 RIM_BAND_E = 1.0 - QUAD_CAP_INNER  # ... the rim's own shape across the whole outer ring
+POLE_RISE = 1.0       # the pole's height grows with a slanted outline's rise (see _quad_cap)
 
 
 def _hermite5(s):
@@ -563,7 +564,15 @@ def _quad_cap(loop, continuity, tension, lift=None):
         axis = np.linalg.svd(q, full_matrices=False)[2][-1]
     axis /= max(np.linalg.norm(axis), 1e-12)
     h = (tension if lift is None else lift) if has_t else 0.0
+    # Higher where the outline's highest point rises above its centre (a
+    # slanted cut): the tube runs on upwards there, and a pole about as low as
+    # that point bent the dome down again on its way in, a hollow next to the
+    # middle (its curvature changed sign on 45 degree cuts). Added as a hypot,
+    # so a gentle slant hardly lifts it (+6% at 17 degrees, +20% at 45).
+    rise = max(float(((samples - c0) @ axis).max()), 0.0)
     pole = c0 + axis * radius * h
+    if h > 0.0:
+        pole = c0 + axis * h * np.hypot(radius, POLE_RISE * rise)
     L = np.linalg.norm(samples - pole, axis=1).mean()   # how far the cross tangents reach
     slope = 1.0 + (np.pi / 2 - 1.0) * min(max(h, 0.0), 1.0)  # outwards at the pole
     # and bending back towards the rim there, as a sphere's top (flat there, the
