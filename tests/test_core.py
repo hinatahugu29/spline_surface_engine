@@ -665,22 +665,45 @@ def test_fill_tube_end_cap():
         assert np.degrees(np.arccos(np.clip(cosang, 0, 1))).max() < 0.1
 
 
-def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0):
+def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False):
     """Patches of an oval tube along +x, its open end (edge V0) at x = 0;
     narrow > 0 rounds it in towards that end (a shoulder: curved across it);
-    cut slants the end, saddle bends it up and down twice around."""
+    cut slants the end, saddle bends it up and down twice around.
+
+    The plain least-squares fit kinks a little where the quarters meet (on a
+    long oval: 0.16 deg at 4 : 1's narrow ends, ry/25 deg); smooth fits each
+    quarter round the tube with its exact end slopes, so it meets its
+    neighbours smoothly (G1)."""
     from core.bezier import bernstein
     t = np.linspace(0, 1, 15)
-    pinv = np.linalg.pinv(bernstein(5, t))
-    ring = []
-    for q in range(quarters):
-        a = (q + t) * 2 * np.pi / quarters
+    B = bernstein(5, t)
+    pinv = np.linalg.pinv(B)
+
+    def grid(a):
         y, z = ry * np.cos(a), np.sin(a)
         X = (2.0 * t[None, :] + (cut * y + saddle * np.cos(2 * a))[:, None]
              * (1.0 - t[None, :]))
         f = 1.0 - narrow * (1.0 - t[None, :]) ** 2
-        Y, Z = y[:, None] * f, z[:, None] * f
-        ring.append(np.stack([pinv @ C @ pinv.T for C in (X, Y, Z)], axis=-1))
+        return X, y[:, None] * f, z[:, None] * f
+
+    ring = []
+    for q in range(quarters):
+        span = 2 * np.pi / quarters
+        a = (q + t) * span
+        rows = []
+        for i, C in enumerate(grid(a)):
+            if not smooth:
+                rows.append(pinv @ C @ pinv.T)
+                continue
+            h = 1e-6     # slope round the tube at both ends, per unit parameter
+            d0 = (grid(np.array([a[0] + h]))[i] - grid(np.array([a[0] - h]))[i])[0] / (2 * h) * span
+            d1 = (grid(np.array([a[-1] + h]))[i] - grid(np.array([a[-1] - h]))[i])[0] / (2 * h) * span
+            P = np.zeros((6, len(t)))
+            P[0], P[5], P[1], P[4] = C[0], C[-1], C[0] + d0 / 5, C[-1] - d1 / 5
+            R = C - B[:, [0, 1, 4, 5]] @ P[[0, 1, 4, 5]]
+            P[2:4] = np.linalg.pinv(B[:, 2:4]) @ R
+            rows.append(P @ pinv.T)
+        ring.append(np.stack(rows, axis=-1))
     return ring
 
 
@@ -754,13 +777,15 @@ def test_fill_quad_cap():
     # (v0.89.7; its normal was 0.1 deg off on 2.5 : 1 and 1 deg on 4 : 1, G0 in
     # Diagnose), measured as Diagnose does (part of a tube edge on a cap edge)
     from core.continuity import partial_contact
-    for ry in (2.5, 4.0):
-        ring = _tube_ring(ry=ry)
+    for ry in (2.5, 4.0, 8.0):
+        ring = _tube_ring(ry=ry, smooth=True)
         sides = [side_from_patch(P, (6, 6), 'V0') for P in ring]
         parts = fill_patches(sides, 'G2', tol=1e-3, layout='QUAD')
         worst = max(c["angle"] for net, o in parts[:4] for P in ring
                     for c in [partial_contact(net, P, 8e-3, o, (6, 6))] if c)
-        assert worst < 0.09, (ry, worst)
+        # (on a tube that kinks where its quarters meet, the smooth cap runs
+        # between the two slopes: half the kink off each side)
+        assert worst < 0.05, (ry, worst)
         for a in range(5):
             for b in range(a):
                 (A, oa), (B, ob_) = parts[a], parts[b]
