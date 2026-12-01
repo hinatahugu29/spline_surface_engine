@@ -15,7 +15,8 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
     bl_label = "Fill Hole"
     bl_description = ("Fill a hole bounded by patch edges (and curves). Click the edges "
                       "around it, then Enter. Four sides give one patch, other counts "
-                      "one patch per side around a centre, a smooth outline (a tube end) five patches")
+                      "one patch per side around a centre, a smooth outline (a tube end) five patches (more where "
+                      "straight runs meet arcs)")
     bl_options = {'REGISTER', 'UNDO'}
 
     picks: bpy.props.StringProperty(
@@ -34,7 +35,8 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                 "are smooth, Grid otherwise"),
                ('GRID', "Grid", "One patch for four sides, otherwise one per corner"),
                ('RADIAL', "Radial", "One patch per side meeting at a centre point (caps, tube ends)"),
-               ('QUAD', "Quad Cap", "A middle patch with four around it, no centre point: smooth "
+               ('QUAD', "Quad Cap", "A middle patch with four around it (more where straight runs meet "
+                "arcs), no centre point: smooth "
                 "outlines only, such as tube ends")])
 
     @classmethod
@@ -174,7 +176,8 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                     cu.materials.append(mat)
             ob = new_patch_object(name, cu)
             context.collection.objects.link(ob)
-            store_meta(ob, dict(meta, part=i, **({"normal_flip": True} if turned else {})))
+            store_meta(ob, dict(meta, part=i, parts=len(parts),
+                                **({"normal_flip": True} if turned else {})))
             made.append(ob)
         for o in context.selected_objects:
             o.select_set(False)

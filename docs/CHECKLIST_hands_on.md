@@ -1,4 +1,4 @@
-# 手で確かめる項目（v0.73〜v0.90.0）
+# 手で確かめる項目（v0.73〜v0.90.2）
 
 自動テストは数値（隙間、角度、面の数）を確かめています。ここに並べたのは、**操作の感触と見た目**のように、人が触って見ないと分からない項目です。各項目の「見ること」に当てはまらなかったら、Help パネルの **Copy Bug Report** の内容と一緒に知らせてください。
 
@@ -131,6 +131,7 @@
 | Diagnose | 筒とフタの境目に「G1, the recipe asks for G2」が出ない（v0.89.0 で G2 に）。フタの面に「curvature changes sign」が出ない（v0.88.1 で直した）。楕円の筒や細くなる筒でも、真ん中の1枚に「extra curvature bump」が出ない（v0.89.6）。Zebra の縞が真ん中で詰まったり広がったりせず、同じ間隔で回る |
 | 端を斜めに切った筒（筒の端の辺を回転して傾ける）で Fill Hole、Diagnose（v0.89.5、v0.89.8、v0.89.9） | フタに「extra curvature bump」が出ない。40° くらいの急な傾きでも、フタの内側の継ぎ目に「G1, the recipe asks for G2」が出ない。45〜50° でも真ん中の1枚に「curvature changes sign」が出ない。Zebra の縞が輪郭に沿って波打たない |
 | 細長い楕円（縦横 3 : 1 くらい）の筒で Fill Hole、Diagnose（v0.89.4、v0.89.7） | フタに「extra curvature bump」「curvature changes sign」が出ない。長い側の両端でも、筒とフタの境目に「G0, the recipe asks for G2」が出ない。Zebra の縞が両端でも素直に回る |
+| 角を丸めた四角の筒（Line で四角を描いて Curve Fillet、それで筒を作る）で Fill Hole、Zebra、Diagnose（v0.90.2） | フタが外側8枚と真ん中2×2枚になる。筒との境目で Zebra の縞が折れない。Diagnose に「G0, the recipe asks for G2」が出ない |
 | 端に向かって細くなる筒（肩の形）で Fill Hole、Zebra | 境目で縞が折れず、曲がり方も揃って続く（G2）。フタの真ん中で縞が波打たない |
 | 0.87 以前に作った Radial のフタがあるファイルを開いて Regenerate | Radial のまま、形も変わらない（古いフタが勝手に Quad Cap にならない） |
 | 角のある穴（四角い穴など）で Layout を Quad Cap にする | 「Quad Cap needs a smooth outline … use Radial」と出て、何も壊れない |

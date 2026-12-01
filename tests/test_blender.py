@@ -565,6 +565,75 @@ def split_curve_points():
     print("split curve points ok")
 
 
+def fill_rounded_rect():
+    """Fill Hole on a tube whose outline runs straight and round in turns (a
+    rounded rectangle: the curvature jumps where they meet): the Quad Cap is
+    cut there, 8 outer patches round a 2 x 2 middle, G2 to every tube patch
+    (v0.90.2; one outer patch per quarter missed the tube by up to 6 deg). Each
+    patch knows how many the fill has, and a fill that now comes out in another
+    number is left alone instead of rebuilt into the wrong pieces."""
+    from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
+    from spline_surface.core.bezier import bernstein
+    from spline_surface.matching import measure_seams
+    from spline_surface.rebuild import compute_from_meta, fill_count
+    from spline_surface.recipe import META_KEY, raw_meta, store_meta
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    w, h, r = 1.5, 1.0, 0.4
+    corners = [(w - r, h - r), (r - w, h - r), (r - w, r - h), (w - r, r - h)]
+    segs = []
+    for k, (ox, oy) in enumerate(corners):
+        a = (k + t) * np.pi / 2
+        segs.append((ox + r * np.cos(a), oy + r * np.sin(a)))
+        a1 = (k + 1) * np.pi / 2
+        nx, ny = corners[(k + 1) % 4]
+        p0 = np.array([ox + r * np.cos(a1), oy + r * np.sin(a1)])
+        p1 = np.array([nx + r * np.cos(a1), ny + r * np.sin(a1)])
+        segs.append((p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t))
+    tube = []
+    for q, (y, z) in enumerate(segs):
+        X = 2.0 * t[None, :] + 0 * y[:, None]
+        net = np.stack([pinv @ C @ pinv.T for C in (X, 3000.0 + y[:, None] + 0 * X,
+                                                    z[:, None] + 0 * X)], -1)
+        cu = build_surface_data("RR%d" % q, net, 12, (6, 6), origin='centre')
+        ob = new_patch_object(cu.name, cu)
+        bpy.context.collection.objects.link(ob)
+        store_meta(ob, raw_meta(net, (6, 6)))
+        tube.append(ob)
+    assert bpy.ops.spline_surface.fill_hole(picks=";".join("%s:V0" % o.name for o in tube),
+                                            continuity='G2') == {'FINISHED'}
+    cap = list(bpy.context.selected_objects)
+    assert len(cap) == 12, len(cap)
+    metas = {o.name: json.loads(o[META_KEY]) for o in cap}
+    assert all(m["parts"] == 12 for m in metas.values())
+    nets = {o.name: world_net(o) for o in tube + cap}
+    rows = [r_ for r_ in measure_seams(nets, bpy.context.scene.spline_surface)
+            if r_["a"] in nets and r_["b"] in nets]
+    outline = [r_ for r_ in rows if ("_fill" in r_["a"]) != ("_fill" in r_["b"])]
+    print("rounded rect outline:", [(r_["grade"], round(r_["angle"], 4)) for r_ in outline])
+    assert len(outline) == 8 and all(r_["grade"] == 'G2' for r_ in outline), outline
+    inside = [r_ for r_ in rows if "_fill" in r_["a"] and "_fill" in r_["b"]]
+    assert len(inside) == 20 and all(r_["grade"] in ('G1', 'G2') for r_ in inside), inside
+    # the count: a fill that now has another number of patches is not rebuilt
+    one = cap[0]
+    meta = metas[one.name]
+    assert compute_from_meta(meta, bpy.context)[0].shape == nets[one.name][0].shape
+    try:
+        compute_from_meta(dict(meta, parts=5), bpy.context)
+        raise AssertionError("a fill with another number of patches was rebuilt")
+    except ValueError as e:
+        assert "run Fill Hole on it again" in str(e), e
+    # made before 0.90.2 (no count stored): read from its sibling patches
+    for o in cap:
+        m = dict(metas[o.name])
+        del m["parts"]
+        store_meta(o, m)
+    assert fill_count(json.loads(one[META_KEY])) == 12
+    assert compute_from_meta(json.loads(one[META_KEY]), bpy.context)[0].shape == \
+        nets[one.name][0].shape
+    print("fill rounded rect ok")
+
+
 def curve_shaping_ops():
     """Constrained Move (normal, keep G2), Make G2 and Refit Curve through Blender."""
     from spline_surface.core.curvesmooth import frame, make_all_g2, point_state
@@ -2801,6 +2870,7 @@ def run():
     duplicate_edges_to_coons()
     curve_points_keep_shape()
     split_curve_points()
+    fill_rounded_rect()
     curve_shaping_ops()
     curve_attach_ends()
     curve_marks_and_panel()

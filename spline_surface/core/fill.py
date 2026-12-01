@@ -183,11 +183,11 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
     return net, (ku, kv)
 
 
-def _orient(net, orders, ref_normal):
-    """Flip the patch if its normal disagrees with ref_normal."""
+def _orient(net, orders, ref_normal, at=(0.5, 0.5)):
+    """Flip the patch if its normal (at (u, v) = at) disagrees with ref_normal."""
     from .nurbs import eval_points
-    du = eval_points(net, orders, [0.5], [0.5], 1, 0)[0]
-    dv = eval_points(net, orders, [0.5], [0.5], 0, 1)[0]
+    du = eval_points(net, orders, [at[0]], [at[1]], 1, 0)[0]
+    dv = eval_points(net, orders, [at[0]], [at[1]], 0, 1)[0]
     if np.dot(np.cross(du, dv), ref_normal) < 0:
         return net[:, ::-1]
     return net
@@ -475,6 +475,99 @@ CORE_FIT_LO = 0.45    # fitted to the rough shape from this radius out,
 CORE_R0 = 0.35        # and the dome is the core alone inside this radius
 RIM_BAND_E = 1.0 - QUAD_CAP_INNER  # ... the rim's own shape across the whole outer ring
 POLE_RISE = 1.0       # the pole's height grows with a slanted outline's rise (see _quad_cap)
+CURVATURE_JUMP = 0.25  # where neighbouring sides' curvatures differ by more (relative), the
+                       # quad cap cuts its outline there (a straight run meeting an arc)
+JUMP_PIECE_SPANS = 12  # spans of each outline piece the quad cap cuts at such jumps
+
+
+def _end_curvature(side, t):
+    """Curvature of a side's edge curve at t (0 or 1)."""
+    rows, k, _ = side
+    n = len(rows[0])
+    d1 = basis_matrix(n, k, [t], 1)[0] @ rows[0]
+    d2 = basis_matrix(n, k, [t], 2)[0] @ rows[0]
+    return float(np.linalg.norm(np.cross(d1, d2)) / max(np.linalg.norm(d1) ** 3, 1e-30))
+
+
+def _curvature_jumps(loop):
+    """Indices j where side j starts with another curvature than side j-1 ends
+    with (by CURVATURE_JUMP): the outline is only G1 there, as where a straight
+    run meets an arc (Curve Fillet makes those)."""
+    if len(loop) < 2:
+        return []
+    pts = np.concatenate([basis_matrix(len(r[0]), k, np.linspace(0, 1, 9)) @ r[0]
+                          for r, k, _ in loop])
+    flat = 0.1 / max(float(np.ptp(pts, axis=0).max()), 1e-12)
+    out = []
+    for j in range(len(loop)):
+        ka, kb = _end_curvature(loop[j - 1], 1.0), _end_curvature(loop[j], 0.0)
+        big = max(ka, kb)
+        if big > flat and abs(ka - kb) > CURVATURE_JUMP * big:
+            out.append(j)
+    return out
+
+
+def _sub_side(side, t0, t1):
+    """The stretch t0..t1 of a loop-oriented side, as a side of its own."""
+    if t0 <= 1e-12 and t1 >= 1.0 - 1e-12:
+        return side
+    from .split import _fit_piece
+    rows, k, sign = side
+    have = [R for R in rows if _is_rows(R)]
+    piece, _ = _fit_piece(np.stack(have, axis=1), k, t0, t1, len(rows[0]))
+    it = iter(piece[:, c] for c in range(piece.shape[1]))
+    return ([next(it) if _is_rows(R) else R for R in rows], k, sign)
+
+
+def _jump_pieces(loop, jumps):
+    """The outline cut at its curvature jumps into 4 m pieces (m as small as
+    holds them all; the rest of the cuts halve the longest pieces), each piece
+    smooth and refitted on JUMP_PIECE_SPANS spans. Neighbouring pieces share
+    their end points exactly."""
+    t = np.linspace(0.0, 1.0, 61)
+    tables = []
+    for rows, k, _ in loop:
+        pts = basis_matrix(len(rows[0]), k, t) @ rows[0]
+        tables.append(np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+    starts = np.r_[0.0, np.cumsum([tb[-1] for tb in tables])]
+    total = starts[-1]
+
+    def at(c):                         # (side, parameter) -> arc length round the loop
+        j, u = c
+        return starts[j] + float(np.interp(u, t, tables[j]))
+
+    def locate(s):                     # arc length -> (side, parameter)
+        s = s % total
+        j = int(np.clip(np.searchsorted(starts, s, side='right') - 1, 0, len(loop) - 1))
+        return (j, float(np.interp(s - starts[j], tables[j], t)))
+
+    cuts = sorted((j, 0.0) for j in jumps)
+    count = 4 * max(1, -(-len(cuts) // 4))
+    while len(cuts) < count:
+        pos = [at(c) for c in cuts]
+        gaps = [((pos[(i + 1) % len(pos)] - pos[i]) % total) or total for i in range(len(pos))]
+        i = int(np.argmax(gaps))
+        cuts.append(locate(pos[i] + 0.5 * gaps[i]))
+        cuts.sort(key=at)
+    pieces = []
+    for i, (ja, ua) in enumerate(cuts):
+        jb, ub = cuts[(i + 1) % len(cuts)]
+        if ja == jb and ub > ua and not (len(cuts) == 1):
+            segs = [_sub_side(loop[ja], ua, ub)]
+        else:
+            segs = [] if ua >= 1.0 - 1e-12 else [_sub_side(loop[ja], ua, 1.0)]
+            j = (ja + 1) % len(loop)
+            while j != jb:
+                segs.append(loop[j])
+                j = (j + 1) % len(loop)
+            if ub > 1e-12:
+                segs.append(_sub_side(loop[jb], 0.0, ub))
+        pieces.append(_join_many(segs, JUMP_PIECE_SPANS, segs[0][1]))
+    # one point where neighbours meet (the loop only closes within the tolerance)
+    for i in range(len(pieces)):
+        a, b = pieces[i - 1][0][0], pieces[i][0][0]
+        a[-1] = b[0] = 0.5 * (a[-1] + b[0])
+    return pieces
 
 
 def _hermite5(s):
@@ -498,7 +591,9 @@ def _fit_rows(samples, t, n, k):
 
 def _quad_cap(loop, continuity, tension, lift=None):
     """Five patches closing a smooth outline without a pole: one in the middle
-    and four around it (the layout of a quad-meshed sphere's cap).
+    and four around it (the layout of a quad-meshed sphere's cap). Where the
+    outline's curvature jumps (straight runs meeting arcs), it is cut there
+    instead: 4 m patches around an m x m middle (_jump_pieces).
 
     The outline is cut into four equal arcs. A smooth "dome" F over the unit
     disk carries the edges between the five patches: on the rim it is the
@@ -511,6 +606,35 @@ def _quad_cap(loop, continuity, tension, lift=None):
     meet with G1 (corners included: one smooth F gives them all one tangent
     plane); the outline keeps the requested continuity.
     """
+    jumps = _curvature_jumps(loop)
+    if jumps:
+        # cut where the outline's curvature jumps (straight runs meeting arcs):
+        # a patch edge is one smooth curve and cannot follow a jump inside it
+        # (on a rounded square its normal missed the tube by 6 deg there), so the
+        # jumps become corners between outer patches, 4 m of them round an
+        # m x m middle
+        pieces = _jump_pieces(loop, jumps)
+        k = pieces[0][1]
+        # each piece its share of the angle round the dome by its length (its
+        # parameter runs evenly by length too), so the rim's speed does not jump
+        # where pieces meet: F then turns smoothly across the spokes there
+        sizes = [np.linalg.norm(np.diff(basis_matrix(len(p[0][0]), k, np.linspace(0, 1, 101))
+                                        @ p[0][0], axis=0), axis=1).sum() for p in pieces]
+        sectors = 2 * np.pi * np.r_[0.0, np.cumsum(sizes)] / np.sum(sizes)
+    else:
+        pieces, k = _equal_quarters(loop)
+        sectors = np.arange(5) * np.pi / 2
+    S = len(pieces)                 # outer patches
+    m = S // 4                      # the middle is m x m patches
+    n_piece = len(pieces[0][0][0])  # the inner edges get the same structure
+    has_t = pieces[0][0][1] is not None
+    has_a = has_t and pieces[0][0][2] is not None and continuity == 'G2'
+    return _quad_cap_build(loop, pieces, sectors, k, S, m, n_piece, has_t, has_a, continuity,
+                           tension, lift)
+
+
+def _equal_quarters(loop):
+    """The outline joined into one curve and cut into four arcs of equal length."""
     joined = loop[0]
     if len(loop) > 1:
         joined = _join_many(loop, bend=JOIN_BEND, closed=True)
@@ -538,11 +662,13 @@ def _quad_cap(loop, continuity, tension, lift=None):
         basis_matrix(n_j, k, tl) @ rows[0], axis=0), axis=1))]
     cuts = np.interp(np.linspace(0.0, 1.0, 5) * arc[-1], arc, tl)
     cuts[0], cuts[-1] = 0.0, 1.0
-    pieces = _side_pieces((rows, k, joined[2]), 4, cuts)
-    n_piece = len(pieces[0][0][0])  # the inner edges get the same structure
-    has_t = pieces[0][0][1] is not None
-    has_a = has_t and pieces[0][0][2] is not None and continuity == 'G2'
+    return _side_pieces((rows, k, joined[2]), 4, cuts), k
 
+
+def _quad_cap_build(loop, pieces, sectors, k, S, m, n_piece, has_t, has_a, continuity, tension,
+                    lift):
+    """_quad_cap's patches from its outline pieces (S = 4 m of them, piece i
+    round the dome from angle sectors[i] to sectors[i + 1])."""
     t_g = np.linspace(0.0, 1.0, 401)
 
     def even(p_, count):
@@ -585,10 +711,11 @@ def _quad_cap(loop, continuity, tension, lift=None):
 
     def rim(theta):
         """Boundary rows (E, a T, a^2 A) at angles theta (array), a T of length tension * L."""
-        x = np.mod(theta / (np.pi / 2), 4.0)
-        idx = np.minimum(x.astype(int), 3)
+        th = np.mod(theta, 2 * np.pi)
+        idx = np.clip(np.searchsorted(sectors, th, side='right') - 1, 0, S - 1)
+        x = idx + (th - sectors[idx]) / (sectors[idx + 1] - sectors[idx])
         out = [np.zeros((len(x), 3)) for _ in range(3)]
-        for i in range(4):
+        for i in range(S):
             sel = idx == i
             if not sel.any():
                 continue
@@ -695,20 +822,46 @@ def _quad_cap(loop, continuity, tension, lift=None):
         gE = _hermite5(np.clip(s / RIM_BAND_E, 0.0, 1.0))[0]
         return out + gE * (Ex - E) + g * (s * (Tx - T) + 0.5 * s * s * (Ax - A))
 
+    # The middle region's boundary points, one per outer patch, on the rays
+    # where the pieces meet (the corners of a square, unless the outline was
+    # cut at curvature jumps): the spokes run along those rays, where F turns
+    # from one piece to the next, so its crease there falls on a seam and never
+    # inside a patch.
     rho = QUAD_CAP_INNER
-    ang = np.arange(4) * np.pi / 2
-    q = np.stack([rho * np.cos(ang), rho * np.sin(ang)], axis=1)   # middle corners
+    pm = rho * np.stack([np.cos(sectors[:S]), np.sin(sectors[:S])], axis=1)
+    lines = [pm[[(j * m + r) % S for r in range(m + 1)]] for j in range(4)]
+    bottom, right = lines[0], lines[1]
+    top, left = lines[2][::-1], lines[3][::-1]   # walked from the left / bottom end
+
+    def along(poly, s):
+        """Points at s (0..1) along a polyline of m segments."""
+        x = np.clip(s, 0.0, 1.0) * m
+        i = np.minimum(x.astype(int), m - 1)
+        f = (x - i)[:, None]
+        return (1 - f) * poly[i] + f * poly[i + 1]
+
+    def middle(s, t):
+        """The middle region (a Coons map of its four boundary polylines)."""
+        s_, t_ = s[:, None], t[:, None]
+        return ((1 - t_) * along(bottom, s) + t_ * along(top, s)
+                + (1 - s_) * along(left, t) + s_ * along(right, t)
+                - (1 - s_) * (1 - t_) * bottom[0] - s_ * (1 - t_) * bottom[-1]
+                - (1 - s_) * t_ * top[0] - s_ * t_ * top[-1])
 
     def outer_map(i):
+        """Outer patch i: from its stretch of the rim to its stretch of the
+        middle region's boundary."""
+        qa, qb = pm[i], pm[(i + 1) % S]
+
         def P(u, v):
-            a = (i + u) * np.pi / 2
-            inner = (1 - u)[:, None] * q[i] + u[:, None] * q[(i + 1) % 4]
+            a = sectors[i] + u * (sectors[i + 1] - sectors[i])
+            inner = (1 - u)[:, None] * qa + u[:, None] * qb
             return (1 - v)[:, None] * np.stack([np.cos(a), np.sin(a)], 1) + v[:, None] * inner
         return P
 
-    def inner_map(u, v):
-        return ((1 - u) * (1 - v))[:, None] * q[0] + (u * (1 - v))[:, None] * q[1] \
-            + (u * v)[:, None] * q[2] + ((1 - u) * v)[:, None] * q[3]
+    def mid_map(a, b):
+        """Middle patch (a, b) of the m x m grid."""
+        return lambda u, v: middle((a + u) / m, (b + v) / m)
 
     t = np.linspace(0.0, 1.0, 64)
     eps = 1e-5
@@ -725,7 +878,12 @@ def _quad_cap(loop, continuity, tension, lift=None):
     def side_rows(P, j):
         (u, v), (cu, cv) = walks[j]
         E = surf(P, u, v)
-        T = (surf(P, u + cu * eps, v + cv * eps) - surf(P, u - cu * eps, v - cv * eps)) / (2 * eps)
+        # one-sided, into the patch: across an edge F may change its make (a
+        # spoke at a curvature jump of the outline runs between two outline
+        # pieces, whose speeds differ), and a central difference averaged the
+        # two sides (the outline then missed the tube by 0.4 deg next to it)
+        go = lambda h: surf(P, u + cu * h, v + cv * h)
+        T = (-3 * E + 4 * go(eps) - go(2 * eps)) / (2 * eps)
         # Curvature across too (G2 inside): with the slopes alone, the two
         # patches each followed F's bend only as well as their own fit, and on
         # steep slants the middle patch missed by 4% (G1). The outline's rows
@@ -735,13 +893,23 @@ def _quad_cap(loop, continuity, tension, lift=None):
         A = None
         if has_a:
             e2 = 1e-4
-            A = _fit_rows((surf(P, u + cu * e2, v + cv * e2) - 2 * E
-                           + surf(P, u - cu * e2, v - cv * e2)) / (e2 * e2), t, n_piece, k)
+            A = _fit_rows((2 * E - 5 * go(e2) + 4 * go(2 * e2) - go(3 * e2)) / (e2 * e2),
+                          t, n_piece, k)
         return [_fit_rows(E, t, n_piece, k), _fit_rows(T, t, n_piece, k), A, 1.0]
 
-    # One copy of every inner edge's points, so neighbours share them exactly.
-    spokes = [_fit_rows(surf(outer_map(i), zero, t), t, n_piece, k) for i in range(4)]
-    inner_e = [_fit_rows(surf(inner_map, *walks[j][0]), t, n_piece, k) for j in range(4)]
+    # One copy of every inner edge's points, so neighbours share them exactly:
+    # keyed by its ends on the unit disk, fitted once and reversed for the
+    # patch that walks it the other way.
+    edges = {}
+
+    def shared(P, j):
+        d = P(*walks[j][0])
+        a, b = tuple(np.round(d[0], 9) + 0.0), tuple(np.round(d[-1], 9) + 0.0)
+        if (b, a) in edges:
+            return edges[(b, a)][::-1]
+        if (a, b) not in edges:
+            edges[(a, b)] = _fit_rows(F(d[:, 0], d[:, 1]), t, n_piece, k)
+        return edges[(a, b)]
 
     def fitted(P):
         """The net (n, n) whose surface follows F over the patch's domain map P."""
@@ -766,7 +934,7 @@ def _quad_cap(loop, continuity, tension, lift=None):
         return _side_normal(loop[j], tt)
 
     patches = []
-    for i in range(4):
+    for i in range(S):
         P = outer_map(i)
         E, T, A = pieces[i][0][:3]
         if has_t:  # the patch's own cross derivatives of F at the rim
@@ -779,21 +947,22 @@ def _quad_cap(loop, continuity, tension, lift=None):
         else:
             out_side = ([E, None, None], k, 0.0)
         s1, s2, s3 = (side_rows(P, j) for j in (1, 2, 3))
-        s1[0] = spokes[(i + 1) % 4]
-        s2[0] = inner_e[i][::-1]
-        s3[0] = spokes[i][::-1]
+        s1[0], s2[0], s3[0] = shared(P, 1), shared(P, 2), shared(P, 3)
         quad = [out_side, (s1, k, 0.0), (s2, k, 0.0), (s3, k, 0.0)]
         net, orders = quad_net(quad, continuity, tension, STAR_POINTS, g1_first=True,
                                inside=fitted(P), lead=0)
         patches.append((net, orders, facing(i)))
-    mid = []
-    for j in range(4):
-        s = side_rows(inner_map, j)
-        s[0] = inner_e[j]
-        mid.append((s, k, 0.0))
-    net, orders = quad_net(mid, continuity, tension, STAR_POINTS, g1_first=True,
-                           inside=fitted(inner_map))
-    patches.append((net, orders, None))  # faced like the outer ones by the caller
+    for b in range(m):
+        for a in range(m):
+            P = mid_map(a, b)
+            mid = []
+            for j in range(4):
+                s = side_rows(P, j)
+                s[0] = shared(P, j)
+                mid.append((s, k, 0.0))
+            net, orders = quad_net(mid, continuity, tension, STAR_POINTS, g1_first=True,
+                                   inside=fitted(P))
+            patches.append((net, orders, None))  # faced like the outer ones by the caller
     return patches
 
 
@@ -995,14 +1164,16 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         if problem:
             raise ValueError(problem)
         parts = _quad_cap(loop, continuity, tension, lift=0.0 if flat else None)
-        out = [(_orient(net, orders, ref if flat else side_ref), orders)
-               for net, orders, side_ref in parts[:4]]
+        # compared with the tube next to the outline (v = 0): a narrow or skewed
+        # outer patch's middle already turns across the tube's normal
+        out = [(_orient(net, orders, ref) if flat else _orient(net, orders, side_ref, (0.5, 0.05)),
+                orders) for net, orders, side_ref in parts if side_ref is not None]
         # the middle faces the way the outer patches do next to it
         mid_ref = np.sum([np.cross(eval_points(n, o, [0.5], [0.9], 1, 0)[0],
                                    eval_points(n, o, [0.5], [0.9], 0, 1)[0]) for n, o in out],
                          axis=0)
-        net, orders = parts[4][:2]
-        return out + [(_orient(net, orders, mid_ref), orders)]
+        return out + [(_orient(net, orders, mid_ref), orders)
+                      for net, orders, side_ref in parts if side_ref is None]
     if layout == 'RADIAL':
         return [(_orient(net, orders, ref if flat else side_ref), orders)
                 for net, orders, side_ref in _radial_patches(

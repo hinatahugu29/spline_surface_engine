@@ -280,12 +280,36 @@ def _rebuild_corner(meta, sources, context, settings):
     return net, orders, meta["continuity"]
 
 
+def fill_count(meta):
+    """How many patches the fill that `meta` is part of was made with: stored
+    since 0.90.2; before, the highest part number among its patches."""
+    if "parts" in meta:
+        return meta["parts"]
+    hole = (meta.get("sources"), meta.get("edges"))   # the same hole: the same edges
+    count = meta.get("part", 0) + 1
+    for ob in bpy.data.objects:
+        if META_KEY not in ob:
+            continue
+        try:
+            other = json.loads(ob[META_KEY])
+        except (ValueError, TypeError):
+            continue
+        if other.get("method") == "fill" and (other.get("sources"), other.get("edges")) == hole:
+            count = max(count, other.get("part", 0) + 1)
+    return count
+
+
 @recipe("fill")
 def _rebuild_fill(meta, sources, context, settings):
     parts = compute_fill(meta, settings)
     part = meta.get("part", 0)
-    if part >= len(parts):
-        raise ValueError("the hole now has a different number of sides")
+    # each patch is one part of the fill: if the fill now comes out in another
+    # number of patches (another version lays it out differently, or the hole
+    # changed), the parts would no longer fit together, so the patches stay as
+    # they are
+    if len(parts) != fill_count(meta) or part >= len(parts):
+        raise ValueError("the hole now fills with %d patches, not %d: run Fill Hole on it again"
+                         % (len(parts), fill_count(meta)))
     net, orders = parts[part]
     return net, orders, meta["continuity"]
 

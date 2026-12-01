@@ -674,11 +674,13 @@ def test_fill_tube_end_cap():
         assert np.degrees(np.arccos(np.clip(cosang, 0, 1))).max() < 0.1
 
 
-def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False, bend=0.0):
+def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False, bend=0.0,
+               length=2.0):
     """Patches of an oval tube along +x, its open end (edge V0) at x = 0;
     narrow > 0 rounds it in towards that end (a shoulder: curved across it);
     cut slants the end, saddle bends it up and down twice around, bend lifts
-    it towards the end (with narrow: a shoulder that curves away).
+    it towards the end (with narrow: a shoulder that curves away). A slant
+    steeper than length / ry folds the tube itself back over its end.
 
     The plain least-squares fit kinks a little where the quarters meet (on a
     long oval: 0.16 deg at 4 : 1's narrow ends, ry/25 deg); smooth fits each
@@ -691,7 +693,7 @@ def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False
 
     def grid(a):
         y, z = ry * np.cos(a), np.sin(a)
-        X = (2.0 * t[None, :] + (cut * y + saddle * np.cos(2 * a))[:, None]
+        X = (length * t[None, :] + (cut * y + saddle * np.cos(2 * a))[:, None]
              * (1.0 - t[None, :]))
         f = 1.0 - narrow * (1.0 - t[None, :]) ** 2
         return X, y[:, None] * f, z[:, None] * f + bend * (1.0 - t[None, :]) ** 2
@@ -714,6 +716,29 @@ def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False
             P[2:4] = np.linalg.pinv(B[:, 2:4]) @ R
             rows.append(P @ pinv.T)
         ring.append(np.stack(rows, axis=-1))
+    return ring
+
+
+def _rounded_rect_ring(w=1.5, h=1.0, r=0.4):
+    """A tube along +x whose end (edge V0, at x = 0) is a rounded rectangle: four
+    straight runs and four quarter circles, one patch each (the curvature jumps
+    from 0 to 1/r where they meet, as Curve Fillet makes it)."""
+    from core.bezier import bernstein
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    corners = [(w - r, h - r), (r - w, h - r), (r - w, r - h), (w - r, r - h)]
+    ring = []
+    for k, (ox, oy) in enumerate(corners):
+        a = (k + t) * np.pi / 2
+        a1 = (k + 1) * np.pi / 2
+        nx, ny = corners[(k + 1) % 4]
+        p0 = np.array([ox + r * np.cos(a1), oy + r * np.sin(a1)])
+        p1 = np.array([nx + r * np.cos(a1), ny + r * np.sin(a1)])
+        for y, z in ((ox + r * np.cos(a), oy + r * np.sin(a)),
+                     (p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t)):
+            X = 2.0 * t[None, :] + 0 * y[:, None]
+            ring.append(np.stack([pinv @ C @ pinv.T for C in (X, y[:, None] + 0 * X,
+                                                              z[:, None] + 0 * X)], axis=-1))
     return ring
 
 
@@ -837,6 +862,40 @@ def test_fill_quad_cap():
                     sg = np.sign((N * Nt).sum(1))
                     rel = np.abs(kc * sg - kt) / (np.maximum(np.abs(kc), np.abs(kt)) + 1 / 3.)
                     assert rel[near].max() < 0.02, (kw, rel[near].max())
+    # an outline whose curvature jumps (straight runs meeting arcs, a rounded
+    # rectangle): cut there, 4 m outer patches round an m x m middle, and the
+    # outline meets the tube everywhere (v0.90.2; a patch edge cannot follow a
+    # jump inside it: 2-6 deg off next to every jump before)
+    for kw in (dict(), dict(w=1.0, h=1.0, r=0.3), dict(w=3.0, h=1.0, r=0.3), dict(r=0.1)):
+        ring = _rounded_rect_ring(**kw)
+        parts = fill_patches([side_from_patch(P, (6, 6), 'V0') for P in ring], 'G2',
+                             tol=1e-3, layout='QUAD')
+        assert len(parts) == 12, (kw, len(parts))
+        worst = max(c["angle"] for net, o in parts[:8] for P in ring
+                    for c in [partial_contact(net, P, 8e-3, o, (6, 6))] if c)
+        assert worst < 0.02, (kw, worst)
+        for a in range(12):
+            for b in range(a):
+                (A, oa), (B, ob_) = parts[a], parts[b]
+                sh = find_shared_edge(A, B, 1e-6, oa, ob_)
+                if sh is not None:   # G1 at least (the spokes at a jump carry it inwards)
+                    assert grade(measure(A, B, *sh[:3], oa, ob_)) != 'G0', (kw, a, b)
+    # very steep cuts, 63 and 72 deg, on a tube long enough not to fold: fair,
+    # G2 inside (above 53 deg the short test tube folded back over its own end,
+    # which read as the cap breaking up)
+    for cut in (2.0, 3.0):
+        parts = fill_patches([side_from_patch(P, (6, 6), 'V0')
+                              for P in _tube_ring(8, cut=cut, length=6.0)], 'G2', tol=1e-3,
+                             layout='QUAD')
+        for net, o in parts:
+            w = waviness(net, o)
+            assert (w["inflections"], w["bumps"]) == (0, 0), (cut, w)
+        for a in range(5):
+            for b in range(a):
+                (A, oa), (B, ob_) = parts[a], parts[b]
+                sh = find_shared_edge(A, B, 1e-6, oa, ob_)
+                if sh is not None:
+                    assert grade(measure(A, B, *sh[:3], oa, ob_)) == 'G2', (cut, a, b)
     # the middle patch's curvature runs smoothly through the centre: no V-shaped
     # dip there (v0.89.6; 21-27% below the rest of the line before)
     from core.diagnose import _normal_curvature
