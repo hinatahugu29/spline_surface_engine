@@ -114,7 +114,7 @@ def _side_normal(side, t=0.5):
 
 
 def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first=False,
-             inside=None):
+             inside=None, lead=None):
     """One patch from four loop-oriented sides (c0->c1, c1->c2, c2->c3, c3->c0).
 
     More points (min_points) keep the averaged corner zones small. With
@@ -123,6 +123,8 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
     inside: a callable (nu, ku, nv, kv) -> net giving the inner points in place
     of the Coons blend (the quad cap fits its dome there); the edges and the
     rows next to them still come from the sides.
+    lead: the side (0-3) whose curvature rows win where they overlap another
+    side's near a corner (the quad cap's outline: the tube's own G2 there).
     """
     s0, s1, s2, s3 = loop
     # Coons sides: bottom c0->c1, right c1->c2, top c3->c2, left c0->c3.
@@ -154,11 +156,11 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
         width_u = np.linalg.norm(L[0] - R[0], axis=1).mean()
         acc = np.zeros_like(net)
         cnt = np.zeros(net.shape[:2] + (1,))
-        for rows_, n, k, width, inner in (
+        for side_i, (rows_, n, k, width, inner) in enumerate((
                 (B, nv, kv, width_v, lambda j: (slice(1, -1), j)),
                 (Tp, nv, kv, width_v, lambda j: (slice(1, -1), -1 - j)),
                 (L, nu, ku, width_u, lambda j: (j, slice(1, -1))),
-                (R, nu, ku, width_u, lambda j: (-1 - j, slice(1, -1)))):
+                (R, nu, ku, width_u, lambda j: (-1 - j, slice(1, -1))))):
             E, T, A = rows_[:3]
             if T is None:
                 continue  # a curve side: position only
@@ -172,6 +174,8 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
                 # g1_first: where sides overlap near a corner, tangent rows (G1)
                 # win over curvature rows (G2): a kink shows more than a jump.
                 w = 1e-3 if (g1_first and j > 1) else 1.0
+                if lead is not None and side_i != lead and j > 1:
+                    w *= 1e-3
                 acc[inner(j)] += w * r[1:-1]
                 cnt[inner(j)] += w
         mask = cnt[..., 0] > 0
@@ -709,7 +713,18 @@ def _quad_cap(loop, continuity, tension, lift=None):
         (u, v), (cu, cv) = walks[j]
         E = surf(P, u, v)
         T = (surf(P, u + cu * eps, v + cv * eps) - surf(P, u - cu * eps, v - cv * eps)) / (2 * eps)
-        return [_fit_rows(E, t, n_piece, k), _fit_rows(T, t, n_piece, k), None, 1.0]
+        # Curvature across too (G2 inside): with the slopes alone, the two
+        # patches each followed F's bend only as well as their own fit, and on
+        # steep slants the middle patch missed by 4% (G1). The outline's rows
+        # win at the outer patches' corners (lead=0): F's bend across a spoke
+        # there feels the tube's own seams, and averaged in it broke the
+        # outline's G2 (up to 48% on a two-patch tube).
+        A = None
+        if has_a:
+            e2 = 1e-4
+            A = _fit_rows((surf(P, u + cu * e2, v + cv * e2) - 2 * E
+                           + surf(P, u - cu * e2, v - cv * e2)) / (e2 * e2), t, n_piece, k)
+        return [_fit_rows(E, t, n_piece, k), _fit_rows(T, t, n_piece, k), A, 1.0]
 
     # One copy of every inner edge's points, so neighbours share them exactly.
     spokes = [_fit_rows(surf(outer_map(i), zero, t), t, n_piece, k) for i in range(4)]
@@ -756,7 +771,7 @@ def _quad_cap(loop, continuity, tension, lift=None):
         s3[0] = spokes[i][::-1]
         quad = [out_side, (s1, k, 0.0), (s2, k, 0.0), (s3, k, 0.0)]
         net, orders = quad_net(quad, continuity, tension, STAR_POINTS, g1_first=True,
-                               inside=fitted(P))
+                               inside=fitted(P), lead=0)
         patches.append((net, orders, facing(i)))
     mid = []
     for j in range(4):

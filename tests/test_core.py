@@ -665,10 +665,11 @@ def test_fill_tube_end_cap():
         assert np.degrees(np.arccos(np.clip(cosang, 0, 1))).max() < 0.1
 
 
-def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False):
+def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False, bend=0.0):
     """Patches of an oval tube along +x, its open end (edge V0) at x = 0;
     narrow > 0 rounds it in towards that end (a shoulder: curved across it);
-    cut slants the end, saddle bends it up and down twice around.
+    cut slants the end, saddle bends it up and down twice around, bend lifts
+    it towards the end (with narrow: a shoulder that curves away).
 
     The plain least-squares fit kinks a little where the quarters meet (on a
     long oval: 0.16 deg at 4 : 1's narrow ends, ry/25 deg); smooth fits each
@@ -684,7 +685,7 @@ def _tube_ring(quarters=4, ry=1.5, narrow=0.0, cut=0.0, saddle=0.0, smooth=False
         X = (2.0 * t[None, :] + (cut * y + saddle * np.cos(2 * a))[:, None]
              * (1.0 - t[None, :]))
         f = 1.0 - narrow * (1.0 - t[None, :]) ** 2
-        return X, y[:, None] * f, z[:, None] * f
+        return X, y[:, None] * f, z[:, None] * f + bend * (1.0 - t[None, :]) ** 2
 
     ring = []
     for q in range(quarters):
@@ -792,6 +793,41 @@ def test_fill_quad_cap():
                 sh = find_shared_edge(A, B, 1e-6, oa, ob_)
                 if sh is not None:   # and G2 inside (4 : 1 was G1, 12%)
                     assert grade(measure(A, B, *sh[:3], oa, ob_)) == 'G2', (ry, a, b)
+    # G2 inside also on steep slants (40 deg and more) and bent shoulders
+    # (v0.89.8; the middle patch 3.8-5.9% off its neighbours, the outer ones
+    # 2.6% off each other before: G1), the outline still G2 to the tube
+    from core.continuity import _cross_curvature
+    for kw in (dict(quarters=8, cut=0.8), dict(quarters=8, cut=1.0),
+               dict(narrow=0.3, bend=0.3), dict(quarters=2)):
+        ring = _tube_ring(**kw)
+        parts = fill_patches([side_from_patch(P, (6, 6), 'V0') for P in ring], 'G2',
+                             tol=1e-3, layout='QUAD')
+        for a in range(5):
+            for b in range(a):
+                (A, oa), (B, ob_) = parts[a], parts[b]
+                sh = find_shared_edge(A, B, 1e-6, oa, ob_)
+                if sh is not None:
+                    m = measure(A, B, *sh[:3], oa, ob_)
+                    assert grade(m) == 'G2', (kw, a, b, m)
+        ss = np.linspace(0.02, 0.98, 25)
+        for net, o in parts[:4]:
+            for P in ring:
+                c = partial_contact(net, P, 8e-3, o, (6, 6))
+                if c and c["edge_b"] == "V0":
+                    # (curvature across the outline, sampled on both sides)
+                    ea = c["edge_a"]
+                    uv = {"V0": (ss, 0 * ss), "V1": (ss, 0 * ss + 1),
+                          "U0": (0 * ss, ss), "U1": (0 * ss + 1, ss)}[ea]
+                    _, N, kc = _cross_curvature(net, o, *uv)
+                    p = nurbs.eval_points(net, o, *uv)
+                    tt = np.linspace(0, 1, 400)
+                    tp = nurbs.eval_points(P, (6, 6), tt, 0 * tt)
+                    j = np.linalg.norm(p[:, None] - tp[None], axis=2).argmin(1)
+                    _, Nt, kt = _cross_curvature(P, (6, 6), tt[j], 0 * tt[j])
+                    near = np.linalg.norm(p - tp[j], axis=1) < 1e-2
+                    sg = np.sign((N * Nt).sum(1))
+                    rel = np.abs(kc * sg - kt) / (np.maximum(np.abs(kc), np.abs(kt)) + 1 / 3.)
+                    assert rel[near].max() < 0.02, (kw, rel[near].max())
     # the middle patch's curvature runs smoothly through the centre: no V-shaped
     # dip there (v0.89.6; 21-27% below the rest of the line before)
     from core.diagnose import _normal_curvature
