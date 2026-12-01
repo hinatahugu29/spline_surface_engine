@@ -372,7 +372,11 @@ def _balanced(loop, sectors=6):
     target = max(sectors, len(loop))
     out = []
     for side, length in zip(loop, lengths):
-        out += _side_pieces(side, max(1, int(round(length / total * target))))
+        # halves round up, a little early: sides of equal length (an oval's
+        # quarters, each 1.5 sectors) all get the same count. round() split
+        # them 1 / 2 by their last bit, and that differs from one CPU to the
+        # next (a different cap on the CI machine)
+        out += _side_pieces(side, max(1, int(np.floor(length / total * target + 0.5 + 1e-6))))
     return out
 
 

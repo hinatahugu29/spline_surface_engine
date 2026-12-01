@@ -3,7 +3,7 @@
 車のような滑らかな曲面を、NURBS の慣れなしで作れるようにする Blender 5.x アドオン。
 最終出力はメッシュ。操作はボタンとクリック選択が基本で、ギズモは操作が固まってから載せる。
 
-## 現在地（2026-12-01、v0.90.0）
+## 現在地（2026-12-01、v0.90.1）
 
 **v0.72.0 を公開候補（Release Candidate）とした。** その後 v0.73〜v0.76 で、内部の整理（下の「v0.73〜v0.76 の整理」）と、Even Gap・Presets の追加・Sweep の Rotate・Diagnose・Fill Hole の角の改善を入れた。v0.77〜v0.82 では、2つ目のサンプル（車体の前半＋キャビン、`tools/build_sample_body.py`）を作って詰まりを拾い、直した（`docs/VALIDATION_body.md`）。v0.82.1〜v0.82.3 では、Blender の画面を開いてランダムに操作を続ける確認で、Undo とファイルの開き直しまわりの不具合（Zebra と Ctrl+Z で落ちる、File → Open で Live Update が止まる、など）を見つけて直した。第1〜第4段階の作業はすべて終わった。公開前の確認も、自動で確かめられるものはすべてテストにした。残りは公開の手続き（アカウントでの操作）と、手で触ったときの感触の確認（`docs/CHECKLIST_hands_on.md`）だけ。
 
@@ -14,9 +14,9 @@
 | 第3段階 v0.6x | 開口部と投影 | ✅ 完了（Project Curve。トリムは試作して見送り） |
 | 第4段階 v0.7x | 品質と配布 | ✅ 作業は完了（下の「公開の準備」）。公開の手続きが残り |
 
-v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）を足して詰め、原点から遠い所の精度、Split Patch の直後のずれを直した。v0.90 では、カーブを点で別々のカーブに切る Split Points（Curve Points の中では K）を足した（ユーザーからの質問から）。いま残っている課題は、すぐ下の「未解決の課題」にまとめた。
+v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）を足して詰め、原点から遠い所の精度、Split Patch の直後のずれを直した。v0.90 では、カーブを点で別々のカーブに切る Split Points（Curve Points の中では K）を足した（ユーザーからの質問から）。**v0.90.0 は実機で触って概ね問題なしを確認し、Superhive に公開した（2026-12-01）。** v0.90.1 で、Fill Hole の Radial が計算機ごとに違うフタを作っていた問題（CI だけで落ちたテストから発見）を直した。いま残っている課題は、すぐ下の「未解決の課題」にまとめた。
 
-## 未解決の課題（2026-12-01、v0.90.0 の時点）
+## 未解決の課題（2026-12-01、v0.90.1 の時点）
 
 区切りとして、ここまでで分かっている残りを並べる。上ほど先に手を付けたいもの。
 
@@ -24,8 +24,6 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 
 | 課題 | 内容 |
 |---|---|
-| 手で触っての確認 | `docs/CHECKLIST_hands_on.md`（v0.73〜v0.90.0）。v0.87 以降の Quad Cap、v0.90 の Split Points、原点（Origin to Center の All）、斜め切り・細長い楕円の筒の行はまだ手で通していない |
-| Superhive の貼り直し | v0.90.0 の ZIP を上げ、`docs/superhive_page.html`（Release notes を 0.90.0 まで、Curves 欄の説明に Split）と `docs/superhive_documentation.html`（Split の節・K のキー・Frozen の対処）を貼り直す。Booth は今後更新しない（2026-12-01） |
 | 動作確認した Blender の版 | `docs/superhive_fields.md` は「5.0 と 5.3 でテスト」と書いているが、v0.89.x のテストと画面での確認はこの PC の 5.1 でしか回していない。5.0（CI）と 5.3 での確認が要る。車体のサンプル `samples/body_front_cabin.blend` も v0.89.3 で 5.1 で作り直した |
 | 公開の手続き | 上の「公開の準備」のとおり（Blender Extensions への登録、マニフェストの `website`） |
 
@@ -53,8 +51,8 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 | 自動テスト | ✅ 6本。`tests/test_core.py`（計算）、`tests/test_blender.py`（Blender、バックグラウンド）、`tests/test_gui.py`（画面つき：本物の Undo／Redo、名前の変更、大きな移動、点の数が変わる作り直し）、`tests/test_gui_modal.py`（画面つき、マウスとキーのイベントを再現：Fillet・Flange・Fill Hole・Esc）、`tests/test_sample.py`（ボンネットのサンプルを開いて全体を作り直し、継ぎ目の角度と To Mesh の結果を検査）、`tests/test_body.py`（車体のサンプルで同じこと、加えて Even Gap の追従や Diagnose の印）。走らせ方は各ファイルの先頭、まとめては `py tools/run_tests.py` |
 | 公開前の確認（下の6項目） | ✅ 6項目とも自動テストで確認（v0.70.1） |
 | シーンを複製するアドオンとの併用 | ✅ Blender の Scene > Full Copy（シーンを複製するアドオンが使う仕組み）で再現して確認。複製した面が元のシーンのカーブを読み続ける問題が見つかり、Group 欄に **Use This Scene's Copies** を追加（v0.70.1）。Shot Manager 本体での確認は、このPCに入っていないため未 |
-| 手で触ったときの感触 | ⬜ **人の作業**。ドラッグ中の追従の滑らかさ、パネルの見え方の好みなど、感じ方の確認。自動テストでは結果しか確かめられない。項目は `docs/CHECKLIST_hands_on.md` |
-| 公開の手続き | ⬜ **人の作業**。Blender Extensions への登録（アカウント）、Booth／Superhive のページ更新。文面（`docs/booth_description.txt`、`docs/superhive_page.html`）は最新の機能・更新履歴・画像に合わせ済み。画像は `docs/images/` からアップロードする。マニフェストの `website` は、公開するページが決まったら入れる |
+| 手で触ったときの感触 | ✅ v0.90.0 で実機確認、概ね問題なし（2026-12-01）。ドラッグ中の追従の滑らかさ、パネルの見え方の好みなど、感じ方の確認。自動テストでは結果しか確かめられない。項目は `docs/CHECKLIST_hands_on.md` |
+| 公開の手続き | 🔶 Superhive は v0.90.0 を公開済み（2026-12-01）。Booth は今後更新しない。残りは Blender Extensions への登録（アカウント）。文面（`docs/booth_description.txt`、`docs/superhive_page.html`）は最新の機能・更新履歴・画像に合わせ済み。画像は `docs/images/` からアップロードする。マニフェストの `website` は、公開するページが決まったら入れる |
 
 ### 公開前の確認と、それを確かめるテスト
 

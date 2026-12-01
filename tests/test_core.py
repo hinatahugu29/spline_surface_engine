@@ -646,6 +646,15 @@ def test_fill_tube_end_cap():
     sides = [side_from_patch(P, (6, 6), 'V0') for P in ring]  # the x = 0 end
     parts = fill_patches(sides, 'G2', tol=1e-3)
     assert len(parts) >= 4
+    # the same cap whatever the last bits: the four equal quarters were each 1.5
+    # sectors, and round() split them 1 / 2 by noise that differs between CPUs
+    # (v0.90.1; CI built a different cap and failed here)
+    rng = np.random.default_rng(1)
+    for _ in range(3):
+        noisy = fill_patches([side_from_patch(P + 1e-13 * rng.standard_normal(P.shape), (6, 6), 'V0')
+                              for P in ring], 'G2', tol=1e-3)
+        assert len(noisy) == len(parts) == 8
+        assert max(np.abs(a - b).max() for (a, _), (b, _) in zip(parts, noisy)) < 1e-9
     g = np.linspace(0.02, 0.98, 30)
     for net, o in parts:  # tangent plane at the outline must contain the x axis
         du = nurbs.eval_points(net, o, g, np.zeros_like(g), 1, 0)
