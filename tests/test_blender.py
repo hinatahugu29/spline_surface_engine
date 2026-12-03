@@ -77,6 +77,13 @@ def follow_map_checks(fol, ref):
     ctx = bpy.context
     settings = ctx.scene.spline_surface
     settings.follow_scope = 'ALL'
+    # an arc to a patch straight above its source (an Offset) bulges across the
+    # view, so it never shrinks to a line seen from the side (v0.91.2)
+    p0, p1, up = np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, 1.0])
+    for view in ((0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.6, 0.8, 0.0)):
+        arc = followmap._arc(p0, p1, up, 0.25, np.array(view))
+        bulge = arc[12] - 0.5 * (p0 + p1)
+        assert abs(bulge @ np.array(view)) < 1e-9 and np.linalg.norm(bulge) > 0.1, (view, bulge)
     followmap.compute(ctx)
     draw = followmap._state["draw"]
     seam = [d for d in draw if len(d["heads"]) == 3]

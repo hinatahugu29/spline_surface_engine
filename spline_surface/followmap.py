@@ -201,7 +201,10 @@ def _match_geometry(link):
     return pl, list(zip(pl[at], tips))
 
 
-def _arc(p0, p1, normal, lift_min):
+def _arc(p0, p1, normal, lift_min, view=None):
+    """A quadratic arc from p0 to p1 bulging towards `normal`; with the view
+    direction `view`, sideways on the screen (across the link as seen), on the
+    normal's side, so an arc never shrinks to a line seen end on."""
     d = p1 - p0
     length = np.linalg.norm(d)
     lift = max(0.2 * length, lift_min)
@@ -209,10 +212,21 @@ def _arc(p0, p1, normal, lift_min):
     if length > 1e-9:
         # Bulge sideways to the link, not along it (an Offset sits straight above its source).
         dh = d / length
-        up = up - (up @ dh) * dh
-        if np.linalg.norm(up) < 0.3:
-            up = np.cross(dh, [0.0, 0.0, 1.0] if abs(dh[2]) < 0.9 else [1.0, 0.0, 0.0])
-        up = up / np.linalg.norm(up)
+        side = None
+        if view is not None:
+            side = np.cross(np.asarray(view, float), dh)
+            if np.linalg.norm(side) > 0.2:
+                side = side / np.linalg.norm(side)
+                side = side if side @ up >= 0.0 else -side
+            else:                              # looking along the link: as without a view
+                side = None
+        if side is not None:
+            up = side
+        else:
+            up = up - (up @ dh) * dh
+            if np.linalg.norm(up) < 0.3:
+                up = np.cross(dh, [0.0, 0.0, 1.0] if abs(dh[2]) < 0.9 else [1.0, 0.0, 0.0])
+            up = up / np.linalg.norm(up)
     mid = 0.5 * (p0 + p1) + up * lift
     s = np.linspace(0.0, 1.0, 24)[:, None]
     return (1 - s) ** 2 * p0 + 2 * (1 - s) * s * mid + s * s * p1
@@ -264,7 +278,8 @@ def compute(context):
             continue
         arc = _arc(p0, p1, n1, 0.25 * _size(dst))
         draw.append({"pts": arc, "color": color, "dashed": dashed, "width": 3.0,
-                     "heads": [(arc[-5], arc[-3])]})
+                     "heads": [(arc[-5], arc[-3])],
+                     "arc": (p0, p1, n1, 0.25 * _size(dst), len(labels))})
         labels.append((arc[12], text, color))
     _state["draw"], _state["labels"] = draw, labels
 
@@ -278,9 +293,32 @@ def _dashes(pts):
     return segs
 
 
+def _view_arcs(rv3d):
+    """Bend the arcs for this view (drawn first, so the arrowheads and labels
+    drawn in pixels after follow them)."""
+    if rv3d is None:
+        return
+    from mathutils import Vector
+    eye = rv3d.view_matrix.inverted().translation
+    look = rv3d.view_rotation @ Vector((0.0, 0.0, -1.0))
+    for item in _state["draw"]:
+        if "arc" not in item:
+            continue
+        p0, p1, n1, lift_min, li = item["arc"]
+        mid = 0.5 * (p0 + p1)
+        view = (np.array(look) if not rv3d.is_perspective
+                else mid - np.array(eye))
+        arc = _arc(p0, p1, n1, lift_min, view / max(np.linalg.norm(view), 1e-12))
+        item["pts"], item["heads"] = arc, [(arc[-5], arc[-3])]
+        if li < len(_state["labels"]):
+            _, text, color = _state["labels"][li]
+            _state["labels"][li] = (arc[12], text, color)
+
+
 def _draw_view():
     if not _state["draw"]:
         return
+    _view_arcs(bpy.context.region_data)
     shader = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
     region = bpy.context.region
     shader.uniform_float("viewportSize", (region.width, region.height))
