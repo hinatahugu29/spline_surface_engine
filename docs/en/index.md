@@ -38,7 +38,7 @@ title: User guide
 </ul>
 
 <h3>Hand-edited patches</h3>
-<p>If you move a patch's control points yourself (Edit Mode, or G in Object Mode), the patch is marked <strong>hand-edited</strong> and Live Update never overwrites it. Press Regenerate to go back to the recipe's shape.</p>
+<p>If you move a patch's control points yourself (Edit Mode, or G in Object Mode), the patch is marked <strong>hand-edited</strong> and Live Update never overwrites it. Press Regenerate to go back to the recipe's shape. <strong>Refine</strong> and <strong>Add Row</strong> are kept in the recipe instead, so a patch keeps following its sources and Match Edge / Even Gap links with its new points.</p>
 
 <h3>Locked points</h3>
 <p>Tools that shape a patch's inside (Soft Pull, Fair, Control Mesh) never move the control points that hold a seam: 1 row for G0, 2 rows for G1, 3 rows for G2. <strong>Control Points</strong> (Inspect panel) shows them: orange is locked, light blue is free.</p>

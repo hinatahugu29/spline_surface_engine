@@ -125,7 +125,7 @@
 <!-- ============ output ============ -->
 <h2 style="font-size:24px;border-left:6px solid #e87d0d;padding-left:12px;margin:34px 0 14px;color:#1f2430;">Out comes a normal mesh</h2>
 
-<p><strong>To Mesh</strong> welds every patch into one mesh with matching seams and mostly quads. A <em>Curve Detail</em> setting keeps small rounded patches (flanges, fillets) round instead of faceted. After that, rendering, modifiers and export to other software work as usual. Where three or more patches share one edge (a moulding on a seam), the mesh cannot be a single surface; To Mesh says so and puts those vertices in a vertex group.</p>
+<p><strong>To Mesh</strong> welds every patch into one mesh with matching seams and mostly quads. A <em>Curve Detail</em> setting keeps small rounded patches (flanges, fillets) round instead of faceted. After that, rendering, modifiers and export to other software work as usual. Where three or more patches share one edge (a moulding on a seam), the mesh cannot be a single surface; To Mesh says so and puts those vertices in a vertex group, or, with <strong>Separate Extras</strong>, puts the moulding into a mesh of its own so the main one stays manifold.</p>
 
 <!-- ============ workflow ============ -->
 <h2 style="font-size:24px;border-left:6px solid #e87d0d;padding-left:12px;margin:34px 0 14px;color:#1f2430;">A typical flow: a car hood</h2>
@@ -147,7 +147,7 @@
   <ul style="margin:0;padding-left:20px;">
     <li>Requires <strong>Blender 5.x</strong>.</li>
     <li>Patches are Blender NURBS surfaces and the final output is a mesh. It is not a manufacturing-grade CAD exporter.</li>
-    <li>Patches you edit by hand are marked as hand-edited and are never overwritten by Live Update.</li>
+    <li>Patches you edit by hand are marked as hand-edited and are never overwritten by Live Update. Refine and Add Row are not hand edits: the patch keeps following.</li>
     <li>Each new patch has its origin at its own centre, so it keeps full precision far from the world origin. <strong>Origin to Center &gt; All</strong> does the same for patches made with older versions.</li>
     <li>Not meant for sculpting or organic characters.</li>
   </ul>
