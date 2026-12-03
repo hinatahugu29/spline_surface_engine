@@ -321,6 +321,85 @@ def match_links_far_move():
     assert np.allclose(world_net(fol)[0], shape)
 
 
+def refine_keeps_following():
+    """Refine and Add Row on a patch that follows something (a recipe, a Match
+    Edge link) keep it following; a refined reference is still matched."""
+    from spline_surface import live as live_mod
+    from spline_surface.bridge.write_surface import build_surface_data
+    from spline_surface.core.continuity import find_shared_edge, grade, measure
+    from spline_surface.core.extend import extend_net
+    from spline_surface.recipe import META_KEY, POINT_STEPS, hand_edited, raw_meta, store_meta
+    ctx = bpy.context
+    settings = ctx.scene.spline_surface
+
+    def seam(fol, ref):
+        (Pf, of_), (Pr, or_) = world_net(fol), world_net(ref)
+        size = np.ptp(np.concatenate([Pf.reshape(-1, 3), Pr.reshape(-1, 3)]), 0).max()
+        sh = find_shared_edge(Pf, Pr, 1e-3 * size, of_, or_)
+        assert sh is not None, "seam lost"
+        return grade(measure(Pf, Pr, *sh[:3], of_, or_))
+
+    def moved(ob, dz, followers):
+        ob.location.z += dz
+        ctx.view_layer.update()
+        res = live_mod.update_chain([ob.name], ctx)
+        for f in followers:
+            assert f.name in res["ok"], (f.name, res)
+
+    # An Extend patch, refined: rebuilt from its source with the new points
+    ctx.scene.cursor.location = (0, 2400, 0)
+    assert bpy.ops.spline_surface.add_patch(shape='DOME', points_u=6, points_v=6) == {'FINISHED'}
+    src = ctx.active_object
+    assert bpy.ops.spline_surface.extend_edge(source=src.name, edge='V1', continuity='G2') \
+        == {'FINISHED'}
+    ext = ctx.active_object
+    n0 = world_net(ext)[0].shape
+    select([ext])
+    assert bpy.ops.spline_surface.refine(direction='BOTH') == {'FINISHED'}
+    meta = json.loads(ext[META_KEY])
+    assert meta["method"] == "extend" and meta[POINT_STEPS] == [["refine", "BOTH"]], meta
+    assert not hand_edited(ext, meta)
+    n1 = world_net(ext)[0].shape
+    assert n1[0] > n0[0] and n1[1] > n0[1], (n0, n1)
+    before = world_net(ext)[0].copy()
+    moved(src, 0.3, [ext])
+    assert world_net(ext)[0].shape == n1 and np.abs(world_net(ext)[0] - before).max() > 0.05
+    assert seam(ext, src) == 'G2'
+    print("refined extend follows its source:", n0, "->", n1)
+
+    # A Match Edge follower, refined, and its reference refined too
+    xs, ys = np.meshgrid(np.linspace(0, 3, 4), np.linspace(2500, 2503, 4), indexing="ij")
+    A = np.stack([xs, ys, 0.3 * np.sin(xs) * np.cos(ys - ys.min())], -1)
+    B, _ = extend_net(A, "V1", 1.5, "G1", degree=3)
+    B = np.array(B)
+    B[:, 1:, 2] += 0.4
+    obs = []
+    for name, net in (("RefRef", A), ("RefFollow", B)):
+        cu = build_surface_data(name, net, settings.resolution)
+        ob = bpy.data.objects.new(name, cu)
+        ctx.collection.objects.link(ob)
+        store_meta(ob, raw_meta(net, world_net(ob)[1]))
+        obs.append(ob)
+    ref, fol = obs
+    select([fol, ref])
+    ctx.view_layer.objects.active = fol
+    assert bpy.ops.spline_surface.match_edge(continuity='G2') == {'FINISHED'}
+    select([fol])
+    assert bpy.ops.spline_surface.refine(direction='BOTH') == {'FINISHED'}
+    assert bpy.ops.spline_surface.insert_line(direction='V') == {'FINISHED'}
+    meta = json.loads(fol[META_KEY])
+    assert meta[POINT_STEPS] == [["refine", "BOTH"], ["row", "V"]], meta
+    shape = world_net(fol)[0].shape
+    moved(ref, 0.5, [fol])
+    assert world_net(fol)[0].shape == shape and seam(fol, ref) == 'G2'
+    select([ref])
+    assert bpy.ops.spline_surface.refine(direction='U') == {'FINISHED'}
+    moved(ref, -0.8, [fol])
+    assert seam(fol, ref) == 'G2', seam(fol, ref)
+    print("refined Match Edge follower follows a refined reference:", shape,
+          "->", world_net(fol)[0].shape)
+
+
 def deferred_rebuilds():
     """Live Update's depsgraph handler only moves control points: a patch whose
     point count changes is rebuilt later by run_deferred() (a datablock made in
@@ -2864,6 +2943,7 @@ def run():
     assert face_viewer(SimpleNamespace(space_data=None), [vp], settings) is False
     print("flip normals / face viewer ok")
     match_links_far_move()
+    refine_keeps_following()
     even_gap_follows()
     split_keeps_links()
     deferred_rebuilds()

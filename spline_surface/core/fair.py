@@ -89,6 +89,18 @@ def insert_line(net, orders, axis):
     return net, tuple(out), exact
 
 
+def add_points(net, orders, step):
+    """Replay one recorded Refine or Add Row on a net: step is ("refine",
+    'U' / 'V' / 'BOTH') or ("row", 'U' / 'V'). Returns (net, orders)."""
+    kind, direction = step
+    if kind == "refine":
+        return refine_net(net, orders, direction)
+    if kind == "row":
+        new, new_orders, _ = insert_line(net, orders, 0 if direction == 'U' else 1)
+        return new, new_orders
+    raise ValueError("unknown point step %r" % (kind,))
+
+
 # ---------------------------------------------------------------- fair
 
 def _fairing_rows(nu, nv):

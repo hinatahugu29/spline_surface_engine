@@ -24,8 +24,9 @@ from .core.offset import offset_net
 from .core.continuity import edge_pair_gap, find_shared_edge, match_net
 from .core.gap import even_gap_net
 from .core.extend import bezier_orders, extend_net
+from .core.fair import add_points
 from .core.loft import add_rows, loft_net, order_sections
-from .recipe import META_KEY, META_VERSION, NET_OVERRIDE, edge_polyline, world_net
+from .recipe import META_KEY, META_VERSION, NET_OVERRIDE, POINT_STEPS, edge_polyline, world_net
 
 BOUNDARY_TYPES = {'CURVE', 'GREASEPENCIL'}
 
@@ -394,8 +395,13 @@ def compute_from_meta(meta, context):
         net, fixed = symmetrize(net, sym["axis"], sym.get("offset", 0.0), sym["tol"])
         if fixed:
             msg += ", square to the mirror plane"
-    if meta.get("normal_flip"):                      # turned over by Align Normals: applied last
+    if meta.get("normal_flip"):                      # turned over by Align Normals
         net = np.asarray(net)[::-1]
+    # Refine / Add Row on a patch that follows something, replayed last: on the
+    # shape as it was when they ran, so the rebuilt patch is what they made
+    # (Refine exactly), and the patch keeps following its sources and links
+    for step in meta.get(POINT_STEPS, []):
+        net, orders = add_points(net, orders, step)
     return net, orders, msg
 
 

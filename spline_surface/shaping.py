@@ -12,11 +12,23 @@ from .core.fair import fair_net, insert_line, refine_net
 from .ctrlpoints import pin_masks
 from .live import _write_in_place
 from .core.nurbs import eval_surface
-from .recipe import replace_net, world_net
+from .graph import _meta
+from .recipe import hand_edited, record_point_step, replace_net, world_net
 
 
 def _patches(context):
     return [o for o in context.selected_objects if o.type == 'SURFACE']
+
+
+def _recipe_state(ob):
+    """(recipe, edited by hand) of a patch before a tool rewrites it."""
+    meta = _meta(ob)
+    return meta, meta is not None and hand_edited(ob, meta)
+
+
+def _kept_note(kept):
+    return ("; %d still follow%s their sources and links" % (kept, "s" if kept == 1 else "")
+            if kept else "")
 
 
 class SS_OT_fair(bpy.types.Operator):
@@ -62,8 +74,9 @@ class SS_OT_refine(bpy.types.Operator):
     bl_idname = "spline_surface.refine"
     bl_label = "Refine"
     bl_description = ("Add control points without changing the shape (every span is split in "
-                      "two). More points to shape with; seams keep their continuity but a "
-                      "neighbour must match the new point count to be re-matched")
+                      "two). More points to shape with; seams keep their continuity, and a patch "
+                      "built by the add-on keeps following its sources and Match Edge / Even "
+                      "Gap links")
     bl_options = {'REGISTER', 'UNDO'}
 
     direction: bpy.props.EnumProperty(
@@ -75,7 +88,7 @@ class SS_OT_refine(bpy.types.Operator):
         return context.mode == 'OBJECT' and bool(_patches(context))
 
     def execute(self, context):
-        done = 0
+        done, kept = 0, 0
         for ob in _patches(context):
             try:
                 net, orders = world_net(ob)
@@ -83,11 +96,13 @@ class SS_OT_refine(bpy.types.Operator):
             except ValueError as e:
                 self.report({'WARNING'}, "%s: %s" % (ob.name, e))
                 continue
+            meta, edited = _recipe_state(ob)
             replace_net(ob, new, context.scene.spline_surface, new_orders)
+            kept += record_point_step(ob, meta, edited, ("refine", self.direction))
             done += 1
         if not done:
             return {'CANCELLED'}
-        self.report({'INFO'}, "Refined %d patch(es)" % done)
+        self.report({'INFO'}, "Refined %d patch(es)%s" % (done, _kept_note(kept)))
         return {'FINISHED'}
 
 
@@ -116,7 +131,7 @@ class SS_OT_insert_line(bpy.types.Operator):
                    if o.type == 'SURFACE']
         if editing:
             bpy.ops.object.mode_set(mode='OBJECT')   # edit-mode points are only written on leaving
-        done, worst, inexact = 0, 0.0, 0
+        done, worst, inexact, kept = 0, 0.0, 0, 0
         axis = 0 if self.direction == 'U' else 1
         for ob in patches:
             try:
@@ -131,14 +146,17 @@ class SS_OT_insert_line(bpy.types.Operator):
                 size = max(float(np.ptp(net.reshape(-1, 3), axis=0).max()), 1e-12)
                 diff = np.abs(eval_surface(new, new_orders, g, g) - eval_surface(net, orders, g, g))
                 worst = max(worst, float(np.linalg.norm(diff, axis=2).max()) / size)
+            meta, edited = _recipe_state(ob)
             replace_net(ob, new, context.scene.spline_surface, new_orders)
+            kept += record_point_step(ob, meta, edited, ("row", self.direction))
             done += 1
         if editing:
             bpy.ops.object.mode_set(mode='EDIT')
         if not done:
             return {'CANCELLED'}
         note = "" if not inexact else " - shape moved by up to %.3g%% of the patch size" % (100 * worst)
-        self.report({'INFO'}, "Added a control point line to %d patch(es)%s" % (done, note))
+        self.report({'INFO'}, "Added a control point line to %d patch(es)%s%s"
+                    % (done, note, _kept_note(kept)))
         return {'FINISHED'}
 
 

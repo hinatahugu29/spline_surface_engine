@@ -78,6 +78,24 @@ def _elevate_rows(D, axis, count):
     return np.moveaxis(D, 1, axis)
 
 
+def _nests(na, nb, k):
+    """True if clamped uniform B-splines of order k with na and nb points have
+    nested knots (one's span count divides the other's): either one can then
+    be written exactly on the other's structure, if it is the finer."""
+    sa, sb = na - k + 1, nb - k + 1
+    return sa > 0 and sb > 0 and (sa % sb == 0 or sb % sa == 0)
+
+
+def _refine_rows(D, k, n):
+    """The curves along axis 0 of D (order k) on n points: exact when the knots
+    of n points contain D's (see _nests); D itself when it already has n."""
+    if D.shape[0] == n:
+        return D
+    t = np.linspace(0.0, 1.0, 8 * n)
+    M = np.linalg.lstsq(basis_matrix(n, k, t), basis_matrix(D.shape[0], k, t), rcond=None)[0]
+    return np.einsum("ij,j...->i...", M, D)
+
+
 def _describe(n, k):
     spans = n - k + 1
     return "%d points, order %d (%d span%s)" % (n, k, spans, "" if spans == 1 else "s")
@@ -115,6 +133,12 @@ def match_net(target, ref, edge_t, edge_r, reversed_, continuity,
         n = max(D.shape[0], C.shape[0])
         D, C = _elevate_rows(D, 0, n), _elevate_rows(C, 0, n)
         ka_t = ka_r = n
+    elif (D.shape[0], ka_t) != (C.shape[0], ka_r) and ka_t == ka_r and _nests(D.shape[0],
+                                                                              C.shape[0], ka_t):
+        # one side refined (Refine splits every span): the coarser side's rows
+        # gain the finer side's knots, which leaves their shape exactly as it is
+        n = max(D.shape[0], C.shape[0])
+        D, C = _refine_rows(D, ka_t, n), _refine_rows(C, ka_r, n)
     elif (D.shape[0], ka_t) != (C.shape[0], ka_r):
         raise ValueError("edges differ along their length: target has %s, reference has %s; "
                          "give both the same point count and order along the seam"

@@ -26,6 +26,24 @@ ADDON_WRITES = set()
 # KeyError.
 META_VERSION = 1
 
+# Recipe field: Refine / Add Row steps run on a generated patch, replayed after
+# everything else when it is rebuilt (rebuild.compute_from_meta).
+POINT_STEPS = "point_steps"
+
+
+def record_point_step(ob, meta, edited, step):
+    """After Refine or Add Row rewrote `ob`: keep it following what it follows.
+
+    A patch with a recipe that was not edited by hand gets the step in its
+    recipe, so rebuilding it gives the new points (and Live Update, Match Edge
+    and Even Gap carry on); else, as before, the patch now reads as edited by
+    hand. Returns True if the step was recorded."""
+    if meta is None or edited:
+        return False
+    meta.setdefault(POINT_STEPS, []).append(list(step))
+    store_meta(ob, meta)
+    return True
+
 # Decimal places for rounding control-point coordinates before hashing/fingerprinting,
 # shared by fingerprint() here and live.py's change-detection signature so hand-edit
 # and staleness detection can't quietly drift out of sync with each other.

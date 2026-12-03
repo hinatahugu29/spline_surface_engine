@@ -249,6 +249,20 @@ def test_multispan_extend_match_measure():
         assert "differ" in str(e)
     else:
         raise AssertionError("mismatch accepted")
+    # One side refined (Refine splits every span: knots nested): the coarser
+    # side takes the finer one's knots, so the match still holds, exactly
+    from core.fair import refine_net
+    T = _bumpy(7, 5, scale=0.2)
+    T[..., 1] += 3.05
+    shared = find_shared_edge(T, A, 0.5, (6, 4), oa)
+    fine_T, _ = refine_net(T, (6, 4), 'U')                 # 9 points, 4 spans along the seam
+    fine_A, _ = refine_net(A, oa, 'U')
+    for tgt, ref, n in ((fine_T, A, 9), (T, fine_A, 9), (fine_T, fine_A, 9)):
+        M, om = match_net(tgt, ref, *shared[:3], "G2", (6, 4), oa)
+        assert om == (6, 4) and M.shape[0] == n, M.shape
+        assert grade(measure(M, ref, *shared[:3], om, oa)) == "G2"
+        far = nurbs.eval_curve(M[:, -1], 6, t)
+        assert np.allclose(far, nurbs.eval_curve(T[:, -1], 6, t)), n
 
 
 def _poly_patch(x0, y0, n=6):
