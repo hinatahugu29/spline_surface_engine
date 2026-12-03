@@ -121,6 +121,9 @@ def run():
     print("body mesh: faces %d, wrong-way edges %d, non-manifold %d, collapsed %d"
           % (len(bm.faces), wrong_way, nonmanifold, tiny))
     assert tiny == 0
+    # v0.91.1: neighbours face alike everywhere; the lip's crowded edge used to
+    # turn the bumper's two halves against each other (7 wrong-way edges)
+    assert wrong_way == 0
     # the moulding lip meets the bumper and the nose bridge on one edge: To Mesh marks it
     group = ctx.active_object.vertex_groups.get("non_manifold")
     assert nonmanifold > 0 and group is not None

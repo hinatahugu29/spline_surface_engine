@@ -1,6 +1,6 @@
 # Spline Surface 説明書
 
-対象バージョン：0.91.0 ／ Blender 5.0 以降（5.3 で動作確認）
+対象バージョン：0.91.1 ／ Blender 5.0 以降（5.3 で動作確認）
 
 関連文書：[機能一覧](FEATURES.md)（何ができるか） ／ [作業の流れ](WORKFLOWS.md)（目的別の手順） ／ [更新履歴](CHANGELOG.md)
 
@@ -463,7 +463,7 @@ https://github.com/hinatahugu29/spline_surface_engine/issues
 
 | 書くこと | 例 |
 |---|---|
-| アドオンと Blender のバージョン | Spline Surface 0.91.0 ／ Blender 5.3.0 |
+| アドオンと Blender のバージョン | Spline Surface 0.91.1 ／ Blender 5.3.0 |
 | 何をしたか | 「Fillet を押して継ぎ目を2本クリックし、Enter、半径を決めてクリック」 |
 | 何が起きたか／何を期待したか | 「エラー `the radius is too large` が出た。半径0.05でも出る」 |
 | エラーメッセージ | パネルや画面下に出た文字をそのまま。コンソールに出た内容もあれば（Windows：ウィンドウ → システムコンソールの切り替え） |

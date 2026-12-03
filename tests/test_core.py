@@ -1644,13 +1644,39 @@ def test_facing_flips():
     assert facing_flips(far)[-1] is False
 
 
+def test_facing_flips_crowded_edge():
+    """Fins standing on seams (three patches on one edge) cannot face both their
+    neighbours alike; the plain seams around them still must (v0.91.1: the
+    clash landed on the body sample's bumper centre seam)."""
+    from core.continuity import find_shared_edge
+    from core.orient import facing_flips, flip_net, same_facing
+    g = np.linspace(0, 1, 4)
+    X, Y = np.meshgrid(g, g, indexing="ij")
+    A = np.stack([X, Y, 0 * X], -1)                       # four plain patches round x = 0, y = 1
+    Am = flip_net(np.stack([-X, Y, 0 * X], -1))
+    B = np.stack([X, Y + 1, 0 * X], -1)
+    Bm = np.stack([-X, Y + 1, 0 * X], -1)
+    F = np.stack([X, 0 * X + 1, Y], -1)                   # fins on the A-B and Am-Bm seams
+    Fm = flip_net(np.stack([-X, 0 * X + 1, Y], -1))
+    nets = [F, A, Am, B, Bm, Fm]
+    plain = [(1, 2), (1, 3), (2, 4), (3, 4)]
+    for root in range(len(nets)):
+        flips = facing_flips([(n, (4, 4)) for n in nets], root=root)
+        out = [flip_net(n) if f else n for n, f in zip(nets, flips)]
+        for i, j in plain:
+            sh = find_shared_edge(out[i], out[j], 1e-6, (4, 4), (4, 4))
+            assert sh is not None and same_facing(*sh[:3]), (root, i, j)
+
+
 def test_part_flips():
     from core.orient import flip_net, part_flips
     g = np.linspace(0, 1, 4)
     X, Y = np.meshgrid(g, g, indexing="ij")
     ref = (np.stack([X, Y, 0 * X], -1), (4, 4))
     beside = np.stack([X + 1, Y, 0 * X], -1)
-    assert part_flips([ref], [(beside, (4, 4)), (flip_net(beside), (4, 4))]) == [False, True]
+    other = np.stack([X - 1, Y, 0 * X], -1)                 # on the other side of ref
+    assert part_flips([ref], [(beside, (4, 4)), (flip_net(other), (4, 4))]) == [False, True]
+    assert part_flips([ref], [(flip_net(beside), (4, 4)), (other, (4, 4))]) == [True, False]
     # the parts of one hole face like each other when they touch no ref
     far = np.stack([X + 9, Y, 0 * X], -1)
     far2 = flip_net(np.stack([X + 10, Y, 0 * X], -1))
