@@ -104,18 +104,19 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 | 状態の表示 | GPU オーバーレイ（描画のみ） |
 | 作った後の値の直接ドラッグ | ギズモ（レシピの値を書き換えて作り直す） |
 
-## できていること（v0.82.3）
+## できていること（v0.90.5）
 
 | 分類 | 機能 |
 |---|---|
 | 作る | Add Patch（Plane / Arc / Dome）、Presets（Hood／Roof／Door／Trunk／Bumper／Hood + Fender／Roof + Side）、Blueprints（下絵）、Line / Arc（境界用のカーブ）、Coons、Loft（Extra Rows）、Curve Network（＋ Add Curve Grid、Network Check、Move Crossing、Fair Curves）、Snap Ends、Project Curve |
-| 伸ばす・つなぐ | Extend Edge、Bridge Edges、Sweep（Straight、Target、Rotate）、Match Edge（G0/G1/G2、Spread、大きく動かしても切れない追従）、Corner Fill、Fill Hole（3辺以上、カーブ混在、G0 は平らなフタ、まっすぐ続く辺は1辺に）、Flange（Outside、Edit Flange）、Fillet（複数の継ぎ目、トリム、コーナーパッチ、半径の変更）、Split Patch（追従の指定を引き継ぐ）、Duplicate Edge as Curve（辺・等パラメータ線をカーブに。Shift+クリックで複数）、Offset Surface、Continuity の後からの変更 |
+| 伸ばす・つなぐ | Extend Edge、Bridge Edges、Sweep（Straight、Target、Rotate）、Match Edge（G0/G1/G2、Spread、大きく動かしても切れない追従）、Corner Fill、Fill Hole（3辺以上、カーブ混在、G0 は平らなフタ、まっすぐ続く辺は1辺に。筒の端は Quad Cap：極なし、筒と G2、角丸の四角は曲がり方の変わり目で分ける）、Flange（Outside、Edit Flange）、Fillet（複数の継ぎ目、トリム、コーナーパッチ、半径の変更）、Split Patch（追従の指定を引き継ぐ）、Duplicate Edge as Curve（辺・等パラメータ線をカーブに。Shift+クリックで複数）、Offset Surface、Continuity の後からの変更 |
+| カーブ | Curve Pull、Curve Points（足す・滑らせる・消す・K で切る）、Slide／Dissolve／Split Points、Constrained Move、Make G2、Refit Curve、Attach Curve Ends、Point Continuity、Two-View Curve、Curve Fillet、Offset Curve、Extend Curve |
 | まとめて扱う | Live Update、Linked Edit、Edge Chain、Merge Patches、Cage、Mirror Group（Scope、Unlink、Remove）、Select／Regenerate Group、Follow Arrows／List Links（追従関係の表示） |
-| 面の内側の編集 | Soft Pull（起点：点／線／制御点、減衰5種、連続ストローク）、Control Mesh、Fair、Refine、Add Row、Origin to Center、Align Normals |
+| 面の内側の編集 | Soft Pull（起点：点／線／制御点、減衰5種、連続ストローク）、Control Mesh、Fair、Refine・Add Row（作り方の記録を持つ面は付いていったまま）、Origin to Center（All）、Align Normals、Flip Normals |
 | 確認 | Zebra（Width、Soft）、Seam Colors、Curvature Comb、Curvature Map、Control Points、Check Continuity（悪い順、ジャンプ、辺の一部だけで接する継ぎ目も）、Diagnose（直し方の案つき、意図どおりの印）、Panel Gap と Even Gap |
 | ギズモ | Extend の長さ、Offset Surface の距離、Fillet の半径 |
 | 出力 | To Mesh（均一な密度、T 字頂点の接続と溶接、四角形化、Curve Detail、面の向きの統一、3枚以上が付く辺の印）、Trim to Mesh（見た目の確認用の試作） |
-| 基盤 | 複数スパンの NURBS、面ごとの作り方の記録（レシピ）と Regenerate、手で直した面の検出、名前の変更の追従、Undo／Redo 後の同期、Copy Bug Report |
+| 基盤 | 複数スパンの NURBS、面ごとの作り方の記録（レシピ）と Regenerate、手で直した面の検出、名前の変更の追従、Undo／Redo 後の同期、原点から遠い所の精度（面の原点を面の中心に）、Copy Bug Report |
 
 ## 公開後の候補（v0.7x〜、必要になったら）
 
