@@ -1708,6 +1708,11 @@ def test_even_gap_partial():
     assert np.abs(-front[low, 1] - 0.004).max() < 2e-3, front[low, 1]      # evened where they face
     assert front[-1, 1] < -0.02                                           # the top stays clear
     assert after < before
+    # past the joint the move fades out towards the top, without coming back
+    # (v0.90.7: held only loosely in place, it wobbled there)
+    move = np.linalg.norm(front - door_front, axis=1)
+    up = front[:, 2] > 0.05
+    assert np.diff(move[up]).max() < 1e-4, np.round(move[up] * 1000, 2)
 
 
 def edge_line(net, edge, n=30):

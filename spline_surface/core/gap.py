@@ -94,6 +94,50 @@ def _framed_indices(shape, edge):
     return edge_frame(idx, edge)[0].astype(int)
 
 
+NOT_FACING_WEIGHT = 0.05  # how firmly the part not facing the joint follows _fade_moves (firmer
+                          # fought the evened part on a single-span edge: 4 mm came out 6.8)
+
+
+def _fade_moves(D, facing):
+    """Moves for the samples that do not face the joint (D's rows there are
+    ignored): from each facing sample next to them, with its move and its rate
+    of change, a cubic (Hermite) easing to no move at the edge's end, or into
+    the move of the facing sample on the other side of a gap in the joint. So
+    the edge bends from the evened part into the rest without a kink or a wobble."""
+    S = len(D)
+    out = D.copy()
+
+    def slope(i, step):
+        j = i - step
+        return D[i] - D[j] if 0 <= j < S and facing[j] else np.zeros(D.shape[1])
+
+    i = 0
+    while i < S:
+        if facing[i]:
+            i += 1
+            continue
+        j = i
+        while j < S and not facing[j]:
+            j += 1
+        lo, hi = i - 1, j                     # facing samples around the run (or none)
+        if lo < 0 and hi >= S:
+            return np.zeros_like(D)
+        if lo < 0:                            # a run at the start: mirrored
+            p0, m0, p1, m1, a, b = D[hi], slope(hi, -1), np.zeros(D.shape[1]), 0.0, hi, -1
+        elif hi >= S:
+            p0, m0, p1, m1, a, b = D[lo], slope(lo, 1), np.zeros(D.shape[1]), 0.0, lo, S - 1
+        else:
+            p0, m0, p1, m1, a, b = D[lo], slope(lo, 1), D[hi], slope(hi, -1) * -1.0, lo, hi
+        L = abs(b - a)
+        for s in range(i, j):
+            x = abs(s - a) / L
+            h00, h10 = 2 * x ** 3 - 3 * x * x + 1, x ** 3 - 2 * x * x + x
+            h01, h11 = -2 * x ** 3 + 3 * x * x, x ** 3 - x * x
+            out[s] = h00 * p0 + h10 * L * m0 + h01 * p1 + h11 * L * m1
+        i = j
+    return out
+
+
 def even_gap_net(net, orders, edge, line_b, target, flush=True, iterations=4, samples=None,
                  reach=None):
     """Move `edge` of a patch so it runs `target` away from polyline `line_b`.
@@ -153,11 +197,16 @@ def even_gap_net(net, orders, edge, line_b, target, flush=True, iterations=4, sa
         if not facing.any():
             raise ValueError("no part of the edge faces the other panel")
     _, _, before = errors(C)
+    start = B @ C[:, -1]
     for _ in range(iterations):
         pts, want, _ = errors(C)
-        # The part not facing the other edge only loosely keeps its place, so a
-        # single-span edge can bend into the gap without rippling.
-        w = np.where(facing, 1.0, 0.05)[:, None]
+        # The part not facing the other edge takes the evened part's move,
+        # fading out smoothly (_fade_moves). Only loosely held in place, it
+        # wobbled: past the fender, the body sample's door edge moved 13, 2, 5,
+        # 3 mm and bent four times as much as along the evened part.
+        if not facing.all():
+            want = np.where(facing[:, None], want, start + _fade_moves(want - start, facing))
+        w = np.where(facing, 1.0, NOT_FACING_WEIGHT)[:, None]
         dP, *_ = np.linalg.lstsq(w * B, w * (want - pts), rcond=None)
         C[:, m - rows:] += dP[:, None, :]
     _, _, after = errors(C)
