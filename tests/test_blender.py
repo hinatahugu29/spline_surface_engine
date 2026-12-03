@@ -396,6 +396,11 @@ def refine_keeps_following():
     assert bpy.ops.spline_surface.refine(direction='U') == {'FINISHED'}
     moved(ref, -0.8, [fol])
     assert seam(fol, ref) == 'G2', seam(fol, ref)
+    # Add Row on the reference along the seam (counts that do not nest)
+    select([ref])
+    assert bpy.ops.spline_surface.insert_line(direction='U') == {'FINISHED'}
+    moved(ref, 0.3, [fol])
+    assert seam(fol, ref) == 'G2', seam(fol, ref)
     print("refined Match Edge follower follows a refined reference:", shape,
           "->", world_net(fol)[0].shape)
 

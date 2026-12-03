@@ -96,6 +96,19 @@ def _refine_rows(D, k, n):
     return np.einsum("ij,j...->i...", M, D)
 
 
+def _refit_rows(D, k, n):
+    """The curves along axis 0 of D (order k) refitted on n points by least
+    squares, their end points kept exactly."""
+    t = np.linspace(0.0, 1.0, max(8 * n, 32))
+    old, new = basis_matrix(D.shape[0], k, t), basis_matrix(n, k, t)
+    flat = D.reshape(D.shape[0], -1)
+    target = old @ flat
+    rhs = target - np.outer(new[:, 0], flat[0]) - np.outer(new[:, -1], flat[-1])
+    inner = np.linalg.lstsq(new[:, 1:-1], rhs, rcond=None)[0]
+    out = np.concatenate([flat[:1], inner, flat[-1:]])
+    return out.reshape((n,) + D.shape[1:])
+
+
 def _describe(n, k):
     spans = n - k + 1
     return "%d points, order %d (%d span%s)" % (n, k, spans, "" if spans == 1 else "s")
@@ -139,6 +152,11 @@ def match_net(target, ref, edge_t, edge_r, reversed_, continuity,
         # gain the finer side's knots, which leaves their shape exactly as it is
         n = max(D.shape[0], C.shape[0])
         D, C = _refine_rows(D, ka_t, n), _refine_rows(C, ka_r, n)
+    elif D.shape[0] != C.shape[0] and ka_t == ka_r:
+        # counts that do not nest (Add Row on one side): the target takes the
+        # reference's points along the seam, refitted (ends kept), so its shape
+        # moves a little, as Add Row's own refit does
+        D = _refit_rows(D, ka_t, C.shape[0])
     elif (D.shape[0], ka_t) != (C.shape[0], ka_r):
         raise ValueError("edges differ along their length: target has %s, reference has %s; "
                          "give both the same point count and order along the seam"

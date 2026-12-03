@@ -263,6 +263,15 @@ def test_multispan_extend_match_measure():
         assert grade(measure(M, ref, *shared[:3], om, oa)) == "G2"
         far = nurbs.eval_curve(M[:, -1], 6, t)
         assert np.allclose(far, nurbs.eval_curve(T[:, -1], 6, t)), n
+    # Counts that do not nest (Add Row on the reference along the seam): the
+    # target takes the reference's points, refitted; the seam still G2
+    from core.fair import insert_line
+    row_A, row_oa, exact = insert_line(A, oa, 0)                # 8 points, not nested with 7
+    assert not exact and row_A.shape[0] == 8
+    M, om = match_net(T, row_A, *shared[:3], "G2", (6, 4), row_oa)
+    assert M.shape[0] == 8 and grade(measure(M, row_A, *shared[:3], om, row_oa)) == "G2"
+    far = nurbs.eval_curve(M[:, -1], 6, t)
+    assert np.abs(far - nurbs.eval_curve(T[:, -1], 6, t)).max() < 0.05     # moved a little
 
 
 def _poly_patch(x0, y0, n=6):
