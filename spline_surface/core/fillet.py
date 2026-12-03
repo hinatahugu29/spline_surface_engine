@@ -238,13 +238,25 @@ def corner_loops(bridges, rel_tol=1e-3):
         nodes.append(p)
         return len(nodes) - 1
 
-    ends = []
+    rows = []
     for i, (net, _) in enumerate(bridges):
         net = np.asarray(net, float)
-        for edge, row in (('U0', net[0]), ('U1', net[-1])):
-            a, b = node(row[0]), node(row[-1])
-            if a != b:
-                ends.append(((i, edge), a, b))
+        rows += [((i, 'U0'), net[0]), ((i, 'U1'), net[-1])]
+
+    # Two fillets on seams that run on into each other (one seam split across
+    # two pairs of patches) end on the same curve: a joint, not a hole. Taken
+    # as a two-sided loop it was filled with a lens of corner patches.
+    def joined(k):
+        row = rows[k][1]
+        return any(j != k and len(r) == len(row)
+                   and (np.abs(r - row).max() < tol or np.abs(r[::-1] - row).max() < tol)
+                   for j, (_, r) in enumerate(rows))
+
+    ends = []
+    for k, (key, row) in enumerate(rows):
+        a, b = node(row[0]), node(row[-1])
+        if a != b and not joined(k):
+            ends.append((key, a, b))
     links = {}
     for k, (_, a, b) in enumerate(ends):
         links.setdefault(a, []).append(k)

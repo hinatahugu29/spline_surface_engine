@@ -1437,6 +1437,16 @@ def test_fillet_corner_patch():
     # One fillet alone ends on open boundaries: nothing to fill.
     _, one, _ = multi_fillet(patches, seams[:1], 0.2)
     assert corner_loops([(n, bo) for n, bo, _ in one]) == []
+    # v0.91.3: one seam split across two pairs of patches (floor and wall each
+    # in two along it): the two fillets meet end to end on the same curve, a
+    # joint and not a hole (it used to be filled with a lens of corner patches)
+    Fa = np.stack([G0, G1, 0 * G0], -1)            # floor y 0..1, U1 is x = 1
+    Fb = np.stack([G0, 1 + G1, 0 * G0], -1)        # floor y 1..2
+    Wa = np.stack([1 + 0 * G0, G1, G0], -1)        # wall x = 1, U0 is z = 0
+    Wb = np.stack([1 + 0 * G0, 1 + G1, G0], -1)
+    inline = {"Fa": (Fa, o), "Fb": (Fb, o), "Wa": (Wa, o), "Wb": (Wb, o)}
+    _, two, _ = multi_fillet(inline, [("Fa", "U1", "Wa", "U0"), ("Fb", "U1", "Wb", "U0")], 0.2)
+    assert corner_loops([(n, bo) for n, bo, _ in two]) == []
 
 
 def test_curve_comb():
