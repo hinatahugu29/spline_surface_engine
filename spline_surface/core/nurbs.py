@@ -24,7 +24,8 @@ def _inv(d):
 # 47 000 basis matrices, three quarters of its time. Results are kept, read-only
 # (a caller that wrote into one would change it for everyone).
 _CACHE = {}
-_CACHE_MAX = 2048
+_CACHE_BYTES = [0]
+_CACHE_MAX_BYTES = 32 * 1024 * 1024   # then it starts over
 _CACHE_MAX_T = 4096
 
 
@@ -40,8 +41,10 @@ def basis_matrix(n, k, t, deriv=0):
             return hit
     N = _basis(n, k, t, deriv)
     if key is not None:
-        if len(_CACHE) >= _CACHE_MAX:
+        if _CACHE_BYTES[0] + N.nbytes > _CACHE_MAX_BYTES:
             _CACHE.clear()
+            _CACHE_BYTES[0] = 0
+        _CACHE_BYTES[0] += N.nbytes
         N.flags.writeable = False
         _CACHE[key] = N
     return N
