@@ -12,6 +12,8 @@ fills). The rest is a Coons blend.
 Four sides give one patch; other counts become one quad per corner around a
 centre point, sharing "spokes" (and their cross-tangent field) for G1.
 """
+import math
+
 import numpy as np
 
 from .corner import _refit, _side
@@ -783,7 +785,7 @@ def _quad_cap_build(loop, pieces, sectors, damp, k, S, m, n_piece, has_t, has_a,
             if a < dx or b < dy:
                 out.append(np.zeros_like(x))
                 continue
-            c = np.prod(range(a - dx + 1, a + 1)) * np.prod(range(b - dy + 1, b + 1))
+            c = math.perm(a, dx) * math.perm(b, dy)   # a! / (a - dx)! ...
             out.append(c * x ** (a - dx) * y ** (b - dy))
         return np.stack(out, axis=1)
 

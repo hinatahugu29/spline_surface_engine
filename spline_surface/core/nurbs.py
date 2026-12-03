@@ -14,14 +14,41 @@ def clamped_knots(n, k):
     return np.concatenate([np.zeros(k), interior, np.ones(k)])
 
 
-def _div(a, b):
-    return np.divide(a, b, out=np.zeros_like(a), where=b != 0)
+def _inv(d):
+    """1 / d, 0 where d is 0 (repeated knots)."""
+    return np.divide(1.0, d, out=np.zeros_like(d), where=d != 0)
+
+
+# The same few parameter arrays (edge samples, fit grids) are evaluated over and
+# over (finding shared edges, measuring seams, meshing): building a body took
+# 47 000 basis matrices, three quarters of its time. Results are kept, read-only
+# (a caller that wrote into one would change it for everyone).
+_CACHE = {}
+_CACHE_MAX = 2048
+_CACHE_MAX_T = 4096
 
 
 def basis_matrix(n, k, t, deriv=0):
-    """Basis functions (or their `deriv`-th derivative), shape (len(t), n)."""
-    U = clamped_knots(n, k)
+    """Basis functions (or their `deriv`-th derivative), shape (len(t), n).
+    The result is read-only (it may be shared): copy it to change it."""
     t = np.atleast_1d(np.asarray(t, dtype=float))
+    key = None
+    if t.ndim == 1 and len(t) <= _CACHE_MAX_T:
+        key = (n, k, deriv, t.tobytes())
+        hit = _CACHE.get(key)
+        if hit is not None:
+            return hit
+    N = _basis(n, k, t, deriv)
+    if key is not None:
+        if len(_CACHE) >= _CACHE_MAX:
+            _CACHE.clear()
+        N.flags.writeable = False
+        _CACHE[key] = N
+    return N
+
+
+def _basis(n, k, t, deriv):
+    U = clamped_knots(n, k)
     P = k - 1
     if deriv > P:
         return np.zeros((len(t), n))
@@ -34,9 +61,8 @@ def basis_matrix(n, k, t, deriv=0):
     # Values up to degree P - deriv ...
     for q in range(1, P - deriv + 1):
         i = np.arange(m - q)
-        left = _div(t[:, None] - U[i], np.broadcast_to(U[i + q] - U[i], (len(t), len(i))))
-        right = _div(U[i + q + 1] - t[:, None],
-                     np.broadcast_to(U[i + q + 1] - U[i + 1], (len(t), len(i))))
+        left = (t[:, None] - U[i]) * _inv(U[i + q] - U[i])
+        right = (U[i + q + 1] - t[:, None]) * _inv(U[i + q + 1] - U[i + 1])
         N = left * N[:, :-1] + right * N[:, 1:]
     # ... then one derivative per remaining degree step.
     for q in range(P - deriv + 1, P + 1):
