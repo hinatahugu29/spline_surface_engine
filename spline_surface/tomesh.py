@@ -90,7 +90,7 @@ def _split_ngons(bm):
 NON_MANIFOLD = "non_manifold"   # point attribute / vertex group: where 3+ patches share an edge
 
 
-def weld_mesh(name, surfaces, resolution, context=None, quads=True, curve_detail=0):
+def weld_mesh(name, surfaces, resolution, context=None, quads=True, curve_detail=0, crowd=None):
     """One mesh of all patches, sampled uniformly and welded along shared edges.
 
     Each patch gets segments in proportion to its size (the longest side
@@ -103,15 +103,21 @@ def weld_mesh(name, surfaces, resolution, context=None, quads=True, curve_detail
     With `quads`, the pentagons the stitching leaves are cut into quads and triangles.
     Returns (mesh, fallback_names): fallback_names lists patches that weren't
     a clean control net and so used Blender's own tessellation instead.
+    With a list `crowd`, it gets, for every edge shared by three or more
+    patches, the set of their indices in `surfaces` (and their areas as the
+    last item: {index: area}).
     """
     import bmesh
     bm = bmesh.new()
+    which = bm.faces.layers.int.new("patch")
     size = 0.0
     fallback = []
     patches = []
-    for ob in surfaces:
+    owners = []
+    for k, ob in enumerate(surfaces):
         try:
             patches.append(world_net(ob))
+            owners.append(k)
         except ValueError:
             # Not a clean patch: fall back to Blender's own tessellation.
             # Its vertex layout generally won't match a neighbour's uniform
@@ -122,10 +128,13 @@ def weld_mesh(name, surfaces, resolution, context=None, quads=True, curve_detail
             me.transform(ob.matrix_world)
             bm.from_mesh(me)
             bpy.data.meshes.remove(me)
+    for f in bm.faces:              # Blender's own tessellation (above): no patch of ours
+        f[which] = -1
     # patches that touch face the same way, so the mesh's faces do too
     flips = facing_flips(patches, min((context or bpy.context).scene.spline_surface.gap_tolerance, 0.02))
     patches = [(flip_net(net), orders) if f else (net, orders) for (net, orders), f in zip(patches, flips)]
-    for (net, orders), (nu, nv) in zip(patches, segment_counts(patches, resolution, curve_detail=curve_detail)):
+    for k, (net, orders), (nu, nv) in zip(owners, patches,
+                                          segment_counts(patches, resolution, curve_detail=curve_detail)):
         size = max(size, np.ptp(net.reshape(-1, 3), axis=0).max())
         U, V = np.meshgrid(np.linspace(0.0, 1.0, nu + 1), np.linspace(0.0, 1.0, nv + 1),
                            indexing="ij")
@@ -133,7 +142,8 @@ def weld_mesh(name, surfaces, resolution, context=None, quads=True, curve_detail
         verts = [[bm.verts.new(p) for p in row] for row in pts]
         for i in range(nu):
             for j in range(nv):
-                bm.faces.new((verts[i][j], verts[i][j + 1], verts[i + 1][j + 1], verts[i + 1][j]))   # Blender's front side
+                f = bm.faces.new((verts[i][j], verts[i][j + 1], verts[i + 1][j + 1], verts[i + 1][j]))   # Blender's front side
+                f[which] = k
     dist = 1e-4 * max(size, 1e-3)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=dist)
     if _stitch_t_junctions(bm, dist):
@@ -146,6 +156,16 @@ def weld_mesh(name, surfaces, resolution, context=None, quads=True, curve_detail
     # Edges where three or more patches meet (a moulding on a seam, a flange off
     # a joint) cannot be one surface: mark their vertices so they can be found.
     crowded = {v.index for e in bm.edges if len(e.link_faces) > 2 for v in e.verts}
+    if crowd is not None:
+        for e in bm.edges:
+            if len(e.link_faces) > 2:
+                crowd.append({f[which] for f in e.link_faces if f[which] >= 0}
+                             | ({-1} if any(f[which] < 0 for f in e.link_faces) else set()))
+        areas = {}
+        for f in bm.faces:
+            areas[f[which]] = areas.get(f[which], 0.0) + f.calc_area()
+        crowd.append(areas)
+    bm.faces.layers.int.remove(which)
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
@@ -170,6 +190,11 @@ class SS_OT_to_mesh(bpy.types.Operator):
         name="Quads", default=True,
         description="Cut the pentagons that welded seams leave into quads and triangles "
                     "(so the mesh subdivides cleanly)")
+    separate: bpy.props.BoolProperty(
+        name="Separate Extras", default=False,
+        description="Where three or more patches share an edge (a moulding on a seam, a "
+                    "flange off a joint), put the smallest of them into a second mesh, so "
+                    "the main one is manifold")
 
     @classmethod
     def poll(cls, context):
@@ -181,18 +206,31 @@ class SS_OT_to_mesh(bpy.types.Operator):
         surfaces = [o for o in context.selected_objects if o.type == 'SURFACE']
         created = []
         weld_fallback = []
+        crowded, moved = 0, []
         if self.weld:
-            me, weld_fallback = weld_mesh(surfaces[0].name + "_mesh", surfaces,
-                                          settings.mesh_resolution, context, self.quads,
-                                          settings.curve_detail)
-            for ob in surfaces:
-                for mat in zebra.real_materials(ob):
-                    if mat is not None and mat.name not in me.materials:
-                        me.materials.append(mat)
-            mob = bpy.data.objects.new(me.name, me)
-            context.collection.objects.link(mob)
-            created.append(mob)
-            crowded = mark_crowded(mob)
+            groups = [surfaces]
+            if self.separate:
+                crowd = []
+                me, _ = weld_mesh("_probe", surfaces, settings.mesh_resolution, context,
+                                  self.quads, settings.curve_detail, crowd=crowd)
+                bpy.data.meshes.remove(me)
+                out = extras(crowd)
+                if out:
+                    moved = [surfaces[k] for k in sorted(out)]
+                    groups = [[o for o in surfaces if o not in moved], moved]
+            for gi, group in enumerate(groups):
+                me, fb = weld_mesh(group[0].name + ("_mesh" if gi == 0 else "_extras"), group,
+                                   settings.mesh_resolution, context, self.quads,
+                                   settings.curve_detail)
+                weld_fallback += fb
+                for ob in group:
+                    for mat in zebra.real_materials(ob):
+                        if mat is not None and mat.name not in me.materials:
+                            me.materials.append(mat)
+                mob = bpy.data.objects.new(me.name, me)
+                context.collection.objects.link(mob)
+                created.append(mob)
+                crowded += mark_crowded(mob)
         else:
             for ob in surfaces:
                 for sp in ob.data.splines:
@@ -209,11 +247,16 @@ class SS_OT_to_mesh(bpy.types.Operator):
             o.select_set(False)
         for mob in created:
             mob.select_set(True)
-        context.view_layer.objects.active = created[-1]
+        context.view_layer.objects.active = created[0] if self.weld else created[-1]
         msg = "Created %d mesh object(s)" % len(created)
+        if moved:
+            msg += "; on their own (they shared edges with two others): " + ", ".join(
+                o.name for o in moved)
         if self.weld and crowded:
             msg += ("; %d vertices sit on edges shared by three or more patches (not manifold): "
-                    "see the '%s' vertex group" % (crowded, NON_MANIFOLD))
+                    "see the '%s' vertex group%s" % (
+                        crowded, NON_MANIFOLD,
+                        "" if self.separate else ", or turn on Separate Extras"))
         if weld_fallback:
             self.report({'WARNING'}, msg + "; not a clean patch, seam may not be welded: "
                         + ", ".join(weld_fallback))
@@ -222,6 +265,26 @@ class SS_OT_to_mesh(bpy.types.Operator):
         else:
             self.report({'INFO'}, msg)
         return {'FINISHED'}
+
+
+def extras(crowd):
+    """The patches to take out so no edge is shared by more than two: at each
+    such edge, the smallest of its patches first (a moulding, a flange off a
+    joint), until every edge is left with two. `crowd` as weld_mesh fills it.
+    Returns a set of indices into the welded surfaces."""
+    if not crowd:
+        return set()
+    *edges, areas = crowd
+    out = set()
+    while True:
+        left = [e - out for e in edges]
+        busy = [e for e in left if len(e) > 2]
+        if not busy:
+            return out - {-1}
+        pool = set().union(*busy) - {-1}
+        if not pool:
+            return out
+        out.add(min(pool, key=lambda k: (areas.get(k, 0.0), k)))
 
 
 def mark_crowded(ob):

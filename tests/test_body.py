@@ -128,6 +128,24 @@ def run():
     print("marked %d vertices in 'non_manifold'" % marked)
     assert marked >= nonmanifold
     bm.free()
+    # Separate Extras: the lip (the smallest of the three) goes into a mesh of
+    # its own, and the body's mesh has no edge shared by three faces
+    for o in ctx.scene.objects:
+        o.select_set(o in patches)
+    assert bpy.ops.spline_surface.to_mesh(separate=True) == {'FINISHED'}
+    made = list(ctx.selected_objects)
+    assert len(made) == 2, [o.name for o in made]
+    main = ctx.active_object
+    extra = next(o for o in made if o is not main)
+    assert extra.name.endswith("_extras") and "patch" not in main.data.attributes
+    bm = bmesh.new()
+    bm.from_mesh(main.data)
+    assert not any(len(e.link_faces) > 2 for e in bm.edges)
+    assert main.vertex_groups.get("non_manifold") is None
+    bm.free()
+    lip_mesh = sum(len(p.vertices) for p in extra.data.polygons)
+    print("separate extras: %s (%d faces), main manifold" % (extra.name, len(extra.data.polygons)))
+    assert 0 < lip_mesh
     # v0.82.2: Zebra stripes patches inside its own operator only. A depsgraph handler used to
     # stripe the hidden Lip after the undo step was stored, and Ctrl+Z then crashed Blender
     from spline_surface import zebra
