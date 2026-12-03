@@ -412,6 +412,76 @@ def refine_keeps_following():
           "->", world_net(fol)[0].shape)
 
 
+def fillet_twice_radius():
+    """v0.91.3: a fillet over patches filleted before (the first round replaced by a
+    flat Bridge Edges chamfer, then both of its seams filleted) can change its
+    radius. Rebuilding the earlier fillet inside the later one used to clear the
+    later one's untrimmed nets: the chamfer read the trimmed patches, no longer met
+    them, and the radius gizmo left steps between the pieces."""
+    from spline_surface.bridge.write_surface import build_surface_data
+    from spline_surface.core.continuity import find_shared_edge
+    from spline_surface.filleting import set_fillet_radius
+    from spline_surface.recipe import META_KEY, store_meta
+    ctx = bpy.context
+    g = np.linspace(0, 1, 6)
+    U, V = g[:, None] + 0 * g, 0 * g[:, None] + g
+    off = np.array([0.0, 0.0, 900.0])
+    obs = {}
+    for name, net in (("TwF", np.stack([U, V, 0 * U], -1)),        # floor, U1 is x = 1
+                      ("TwW", np.stack([1 + 0 * U, V, U], -1))):   # wall, U0 is z = 0
+        net = net + off
+        cu = build_surface_data(name, net, 12, (6, 6))
+        ob = bpy.data.objects.new(cu.name, cu)
+        ctx.collection.objects.link(ob)
+        store_meta(ob, {"method": "raw", "sources": [], "net": net.tolist(), "orders": [6, 6]})
+        obs[name] = ob
+    ctx.view_layer.update()
+    F, W = obs["TwF"].name, obs["TwW"].name
+    assert bpy.ops.spline_surface.fillet(seams=json.dumps([[F, "U1", W, "U0"]]), radius=0.3,
+                                         continuity='G2', corners=False) == {'FINISHED'}
+    for o in list(ctx.selected_objects):
+        if json.loads(o[META_KEY])["method"] == "blend":
+            bpy.data.objects.remove(o)
+    assert bpy.ops.spline_surface.bridge_edges(source_a=F, edge_a='U1', source_b=W,
+                                               edge_b='U0', continuity='G0') == {'FINISHED'}
+    C = ctx.active_object.name
+    ctx.view_layer.update()
+
+    def seams_of(name):
+        Pa, oa = world_net(bpy.data.objects[name])
+        out = []
+        for other in (F, W):
+            Pb, ob = world_net(bpy.data.objects[other])
+            sh = find_shared_edge(Pa, Pb, 1e-3, oa, ob)
+            if sh is not None:
+                out.append((other, sh[0], sh[1]))
+        return out
+
+    # the chamfer's two seams, picked as Fillet's own picker would: (patch, edge, chamfer, edge)
+    picked = [[other, e_other, C, e_c] for other, e_c, e_other in seams_of(C)]
+    assert len(picked) == 2, picked
+    assert bpy.ops.spline_surface.fillet(seams=json.dumps(picked), radius=0.3, continuity='G2',
+                                         corners=False) == {'FINISHED'}
+    bridges = [o for o in ctx.selected_objects if json.loads(o[META_KEY])["method"] == "blend"]
+    assert len(bridges) == 2
+    fid = json.loads(bpy.data.objects[F][META_KEY])["fillet"]["id"]
+    assert json.loads(bpy.data.objects[F][META_KEY])["base"]["method"] == "fillet_trim"
+    ctx.view_layer.update()
+    set_fillet_radius(ctx, fid, 0.2)
+    ctx.view_layer.update()
+    worst = 0.0
+    for br in bridges:
+        Pb, ob = world_net(br)
+        for src in json.loads(br[META_KEY])["sources"]:
+            Ps, os_ = world_net(bpy.data.objects[src])
+            sh = find_shared_edge(Pb, Ps, 1e-2, ob, os_)
+            assert sh is not None, (br.name, src)
+            worst = max(worst, sh[3])
+    print("fillet twice, radius 0.3 -> 0.2: bridges off their patches by %.2g" % worst)
+    assert worst < 1e-6
+    assert abs(json.loads(bpy.data.objects[C][META_KEY])["fillet"]["radius"] - 0.2) < 1e-12
+
+
 def deferred_rebuilds():
     """Live Update's depsgraph handler only moves control points: a patch whose
     point count changes is rebuilt later by run_deferred() (a datablock made in
@@ -2956,6 +3026,7 @@ def run():
     print("flip normals / face viewer ok")
     match_links_far_move()
     refine_keeps_following()
+    fillet_twice_radius()
     even_gap_follows()
     split_keeps_links()
     deferred_rebuilds()

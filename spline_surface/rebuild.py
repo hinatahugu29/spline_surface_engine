@@ -192,6 +192,11 @@ def compute_fillet_trim(meta, context):
     # A member built from another member (a flange wall off the patch it was filleted with) must
     # read that one untrimmed, as it was when the fillet was made, so build in that order.
     patches, pending = {}, list(bases)
+    # A member filleted twice builds the earlier fillet inside this one, which sets
+    # and clears overrides of its own on the same names: put back what was there
+    # (clearing them dropped this fillet's untrimmed nets, and the blends between
+    # its members then read the trimmed patches and no longer met them).
+    saved = {name: NET_OVERRIDE[name] for name in bases if name in NET_OVERRIDE}
     try:
         while pending:
             ready = [n for n in pending if not (set(live._inputs(bases[n])) & set(pending) - {n})]
@@ -205,6 +210,7 @@ def compute_fillet_trim(meta, context):
     finally:
         for name in bases:
             NET_OVERRIDE.pop(name, None)
+        NET_OVERRIDE.update(saved)
     seams = [tuple(s) for s in fs["seams"]]
     tol = max(_seam_tolerance(patches[a][0], patches[b][0], context.scene.spline_surface)
               for a, _, b, _ in seams)
