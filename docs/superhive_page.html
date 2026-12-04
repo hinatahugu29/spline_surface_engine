@@ -2,9 +2,10 @@
   Superhive product page body for Spline Surface (fragment, no <html>/<body>).
   Styling is inline only (no <style>, scripts or external files) so it survives editors that strip them.
   If the editor removes inline styles, the markup still reads fine as plain headings, paragraphs and lists.
-  Images: upload docs/images/hero_zebra.jpg, seam_colors.jpg, follow_arrows.jpg, body_zebra.jpg
-  and diagnose.jpg to the product page and point the <img src> below at the uploaded copies.
-  (tools/take_screenshots.py retakes them from the samples.)
+  Images: docs/images/*.jpg, already uploaded to Superhive (the <img src> below are the uploaded
+  copies): hero_zebra 682d..., ui_overview 4171..., seam_colors d91b..., follow_arrows 4dea...,
+  body_zebra 082d..., diagnose e09e..., to_mesh c950.... A retaken image (tools/take_screenshots.py)
+  must be uploaded again and its src replaced.
 -->
 
 <div style="font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;line-height:1.65;color:#222;max-width:860px;margin:0 auto;">
@@ -24,7 +25,7 @@
 </div>
 
 <div style="margin:0 0 28px;">
-  <img src="hero_zebra.jpg" alt="The hood and fender sample under zebra stripes" style="width:100%;height:auto;border-radius:12px;display:block;">
+  <img src="https://assets.superhivemarket.com/cache/682d5280f97fa31daf9dc024248701a5.jpg" alt="The hood and fender sample under zebra stripes" style="width:100%;height:auto;border-radius:12px;display:block;">
 </div>
 
 <!-- ============ early bird (remove after the first 50 sales) ============ -->
@@ -58,6 +59,7 @@
 
 <!-- ============ features ============ -->
 <h2 style="font-size:24px;border-left:6px solid #e87d0d;padding-left:12px;margin:34px 0 14px;color:#1f2430;">What you can do</h2>
+<div style="margin:0 0 18px;"><img src="https://assets.superhivemarket.com/cache/4171abd115c2f5429d22aea62d82a2f6.jpg" alt="The Spline Surface sidebar next to the hood sample with Seam Colors on" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">Everything is in one sidebar tab, grouped by step: Create, Grow &amp; Connect, Group, Shape, Inspect, Output</div></div>
 
 <div style="display:flex;flex-wrap:wrap;gap:16px;">
 
@@ -113,19 +115,20 @@
 </div>
 
 <div style="display:flex;flex-wrap:wrap;gap:16px;margin:18px 0 0;">
-  <div style="flex:1 1 380px;"><img src="seam_colors.jpg" alt="Seam Colors: G2 green, G1 yellow, G0 red" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">Seam Colors: every seam in its continuity grade</div></div>
-  <div style="flex:1 1 380px;"><img src="follow_arrows.jpg" alt="Follow Arrows: what the selected patch was built from" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">Follow Arrows: what a patch follows, and what follows it</div></div>
+  <div style="flex:1 1 380px;"><img src="https://assets.superhivemarket.com/cache/d91b57df502fc2f09b94b12aa243b588.jpg" alt="Seam Colors: G2 green, G1 yellow, G0 red" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">Seam Colors: every seam in its continuity grade</div></div>
+  <div style="flex:1 1 380px;"><img src="https://assets.superhivemarket.com/cache/4dea30cebdcd0b0bee5cee0a8fe7df61.jpg" alt="Follow Arrows: what the selected patch was built from" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">Follow Arrows: what a patch follows, and what follows it</div></div>
 </div>
 
 <div style="display:flex;flex-wrap:wrap;gap:16px;margin:18px 0 0;">
-  <div style="flex:1 1 380px;"><img src="body_zebra.jpg" alt="The body sample under zebra stripes" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">The second sample: the front of a body with its cabin (36 patches)</div></div>
-  <div style="flex:1 1 380px;"><img src="diagnose.jpg" alt="Diagnose: findings listed worst first with a suggestion each" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">Diagnose: what to look at first, and how to fix it</div></div>
+  <div style="flex:1 1 380px;"><img src="https://assets.superhivemarket.com/cache/082d0076cad4cd4cc7a476eea1ab3b10.jpg" alt="The body sample under zebra stripes" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">The second sample: the front of a body with its cabin (36 patches)</div></div>
+  <div style="flex:1 1 380px;"><img src="https://assets.superhivemarket.com/cache/e09e26ff99eee8485fc7bdba631554d3.jpg" alt="Diagnose: findings listed worst first with a suggestion each" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">Diagnose: what to look at first, and how to fix it</div></div>
 </div>
 
 <!-- ============ output ============ -->
 <h2 style="font-size:24px;border-left:6px solid #e87d0d;padding-left:12px;margin:34px 0 14px;color:#1f2430;">Out comes a normal mesh</h2>
 
 <p><strong>To Mesh</strong> welds every patch into one mesh with matching seams and mostly quads. A <em>Curve Detail</em> setting keeps small rounded patches (flanges, fillets) round instead of faceted. After that, rendering, modifiers and export to other software work as usual. Where three or more patches share one edge (a moulding on a seam), the mesh cannot be a single surface; To Mesh says so and puts those vertices in a vertex group, or, with <strong>Separate Extras</strong>, puts the moulding into a mesh of its own so the main one stays manifold.</p>
+<div style="margin:14px 0 0;"><img src="https://assets.superhivemarket.com/cache/c950cef2b55ecf1f84c3bfd037639168.jpg" alt="The hood sample after To Mesh, in wireframe" style="width:100%;height:auto;border-radius:12px;display:block;"><div style="font-size:13px;color:#6b7280;margin-top:6px;">The hood sample after To Mesh: one welded mesh, mostly quads</div></div>
 
 <!-- ============ workflow ============ -->
 <h2 style="font-size:24px;border-left:6px solid #e87d0d;padding-left:12px;margin:34px 0 14px;color:#1f2430;">A typical flow: a car hood</h2>
