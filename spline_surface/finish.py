@@ -18,6 +18,24 @@ def finish(context):
     zebra.stripe_new(context)
 
 
+def _evaluate(context):
+    """Bring object matrices up to date before an operator reads them.
+
+    A tweak in the Adjust Last Operation panel undoes the operator and runs it
+    again at once. The undo reloads the objects the operator had changed with
+    their world matrix reset to identity until the next depsgraph update, so a
+    patch read through matrix_world came out in its own local space (v0.94.2:
+    Flange on a moved, scaled patch built the wall away from its edge, and the
+    fold could not be rounded)."""
+    view_layer = getattr(context, "view_layer", None)
+    if view_layer is None:
+        return
+    try:
+        view_layer.update()
+    except Exception:
+        traceback.print_exc()
+
+
 def _after(context, result):
     if isinstance(result, set) and 'FINISHED' in result:
         try:
@@ -31,6 +49,7 @@ def _wrap(meth, fn):
     # Blender checks the argument count, so each method keeps its own signature
     if meth == "execute":
         def run(self, context):
+            _evaluate(context)
             return _after(context, fn(self, context))
     else:
         def run(self, context, event):

@@ -170,6 +170,37 @@ def s_check_redo2():
     S["results"].append(("redo valid", not bad))
     log("    offset grid", world_net(bpy.data.objects[S["offset"]])[0].shape)
     check("redo twice: Add Row and its rebuild back")
+def s_flange_setup():
+    # v0.94.2: a patch moved and scaled (its object transform is not the identity)
+    xs, ys = np.meshgrid(np.linspace(-1, 1, 4), np.linspace(-0.7, 0.7, 4), indexing="ij")
+    p = free("FlP", np.stack([xs, ys, 0.1 * np.cos(xs)], -1))
+    p.location, p.scale = (0.0, -30.0, 2.0), (1.8, 1.8, 1.8)
+    bpy.context.view_layer.update()
+    sel(["FlP"])
+    with bpy.context.temp_override(**win()):
+        bpy.ops.ed.undo_push(message="flange patch")
+    log("flange", op(bpy.ops.spline_surface.flange, source="FlP", edge='V1', length=1.0, radius=0.3))
+def flange_ok(tag, length):
+    meta = json.loads(bpy.data.objects["FlP"][META_KEY])
+    walls = [o for o in bpy.data.objects if o.name.startswith("FlP_flange")]
+    rounded = meta.get("method") == "fillet_trim"
+    wall_len = walls and json.loads(walls[0][META_KEY]).get("base", {}).get("length")
+    ok = rounded and len(walls) == 1 and abs((wall_len or 0) - length) < 1e-6
+    log(("OK  " if ok else "BAD ") + tag, "rounded:", rounded, "walls:", [w.name for w in walls],
+        "length:", wall_len)
+    S["results"].append((tag, ok))
+    check(tag + " (in sync)")
+def s_check_flange(): flange_ok("flange on a moved, scaled patch", 1.0)
+def s_flange_tweak():
+    # what dragging Length in the Adjust Last Operation panel does: undo, run again
+    last = bpy.context.window_manager.operators[-1]
+    log("tweak", last.bl_idname)
+    last.properties.length = 1.2
+    log("undo_redo", op(bpy.ops.ed.undo_redo))
+def s_check_tweak():
+    # before: the patch was read with its matrix reset by the undo, the wall was
+    # built in its local space and the fold could not be rounded
+    flange_ok("flange length tweaked in the panel: the fold is still rounded", 1.2)
 def s_done():
     ok = all(r for _, r in S.get("results", []))
     log("SUMMARY", "ALL OK" if ok else "FAILURES", [t for t, r in S["results"] if not r])
@@ -178,7 +209,8 @@ def s_done():
 
 STEPS = [s_setup, s_check0, s_move, s_check_move, s_undo, s_check_undo, s_redo, s_check_redo,
          s_rename, s_move_renamed, s_check_renamed, s_far, s_check_far, s_addrow, s_check_addrow,
-         s_undo2, s_check_undo2, s_undo3, s_check_undo3, s_redo2, s_check_redo2, s_done]
+         s_undo2, s_check_undo2, s_undo3, s_check_undo3, s_redo2, s_check_redo2,
+         s_flange_setup, s_check_flange, s_flange_tweak, s_check_tweak, s_done]
 def tick():
     if not STEPS: return None
     fn = STEPS.pop(0)
