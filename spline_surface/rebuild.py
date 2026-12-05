@@ -162,6 +162,27 @@ def via_points(ob, depsgraph):
     return via
 
 
+def drop_deleted_vias(meta):
+    """Take the via curves that no longer exist out of a bridge recipe (in place):
+    deleting a via curve means the bridge goes on without it. Returns the
+    [(name, via_at or None)] taken out."""
+    names = meta.get("vias") or []
+    ats = meta.get("via_at")
+    gone = [(n, ats[i] if ats is not None else None)
+            for i, n in enumerate(names) if n not in bpy.data.objects]
+    if not gone:
+        return []
+    keep = [i for i, n in enumerate(names) if n in bpy.data.objects]
+    if keep:
+        meta["vias"] = [names[i] for i in keep]
+        if ats is not None:
+            meta["via_at"] = [ats[i] for i in keep]
+    else:
+        meta.pop("vias", None)
+        meta.pop("via_at", None)
+    return gone
+
+
 def compute_blend(sources, meta, settings):
     """Returns (net, orders, curve_fit_error). curve_fit_error is None unless
     the second side is a curve (meta["edges"][1] == 'CURVE') or the bridge
@@ -174,12 +195,10 @@ def compute_blend(sources, meta, settings):
             meta.get("flip", False), meta.get("curve_tangent", 'SMOOTH'))
         return net, orders, err
     Pb, ob = world_net(sources[1])
+    drop_deleted_vias(meta)
     if meta.get("vias"):
         # v0.93: through section curves on the way (their fit error is returned)
         dg = bpy.context.evaluated_depsgraph_get()
-        missing = [n for n in meta["vias"] if n not in bpy.data.objects]
-        if missing:
-            raise ValueError("Via curves missing: %s" % ", ".join(missing))
         if "via_at" in meta:
             # v0.94 Insert Via Curve: each at its own place on the bridge
             vias = [via_points(bpy.data.objects[n], dg) for n in meta["vias"]]

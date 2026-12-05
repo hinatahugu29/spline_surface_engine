@@ -716,6 +716,29 @@ def insert_via_curve():
     select(bridges)                           # (the new curves were left selected)
     assert bpy.ops.spline_surface.regenerate() == {'FINISHED'}
     check("regenerated")
+
+    # v0.94.1: one curve deleted - both halves go back to the plain bridge (the
+    # other half's curve at the same place goes too, so the side stays closed)
+    name0, name1 = curves[0].name, curves[1].name
+    bpy.data.objects.remove(curves[0])
+    rebuilt = live_mod.drop_vias({name0}, ctx)
+    assert {b.name for b in bridges} <= set(rebuilt), rebuilt
+    assert name1 not in bpy.data.objects
+    for b, s0 in zip(bridges, before):
+        meta = json.loads(b[META_KEY])
+        assert "vias" not in meta and "via_at" not in meta, meta
+        assert np.abs(nurbs_eval(*world_net(b), g) - s0).max() < 3e-4
+    (P, p), (Q, q) = world_net(bridges[0]), world_net(bridges[1])
+    assert find_shared_edge(P, Q, 0.05, p, q)[3] < 1e-5
+    # with Live Update off nothing drops it on delete: Regenerate does (it failed before)
+    assert bpy.ops.spline_surface.insert_via_curve(source=bridges[0].name, t=0.3) == {'FINISHED'}
+    for c in list(ctx.selected_objects):
+        bpy.data.objects.remove(c)
+    select(bridges)
+    assert bpy.ops.spline_surface.regenerate_all() == {'FINISHED'}
+    for b, s0 in zip(bridges, before):
+        assert "vias" not in json.loads(b[META_KEY])
+        assert np.abs(nurbs_eval(*world_net(b), g) - s0).max() < 3e-4
     print("insert via curve: kept the shape, then moved %.3g, side gap %.2g" % (moved, gap))
 
 

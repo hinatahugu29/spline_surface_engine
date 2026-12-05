@@ -253,8 +253,10 @@ def _on_depsgraph(scene, depsgraph):
         traceback.print_exc()
     finally:
         _state["busy"] = False
+    if settings.live_update:
+        _watch_deleted_vias(_missing - missing_before)
     if _missing != missing_before:
-        settings.live_note = ("sources missing (renamed in another way or deleted): "
+        settings.live_note =("sources missing (renamed in another way or deleted): "
                               + ", ".join(sorted(_missing))) if _missing else ""
     if not settings.live_update:
         return
@@ -345,6 +347,100 @@ def settle(context):
 
 
 _deferred = set()   # patches whose point count changed, rebuilt from a timer
+
+
+# ---------------------------------------------------------------- deleted via curves
+
+_vias_gone = set()      # via curves just deleted, their bridges rebuilt from a timer
+_vias_kept = set()      # missing after an undo: left alone (redoing the drop would trap undo)
+
+
+def _via_users(name):
+    """Bridges that pass through via curve `name`."""
+    return [ob for ob in bpy.data.objects
+            if META_KEY in ob and name in ((_meta(ob) or {}).get("vias") or [])]
+
+
+def _watch_deleted_vias(newly_missing):
+    names = {n for n in newly_missing if n not in _vias_kept and _via_users(n)}
+    if not names:
+        return
+    _vias_gone.update(names)
+    if not bpy.app.timers.is_registered(_vias_timer):
+        bpy.app.timers.register(_vias_timer, first_interval=0.05)
+
+
+def drop_vias(names, context):
+    """The via curves `names` were deleted: their bridges go on without them.
+    On a pipe, the other half's via curve at the same place is deleted too, or
+    the side the halves share would come apart. Returns the bridges rebuilt."""
+    from .bridging import bridge_partners, insertable_bridge
+    from .rebuild import drop_deleted_vias
+    names = {n for n in names if n not in bpy.data.objects}
+    bridges = {ob.name: ob for n in names for ob in _via_users(n)}
+    partners = [o for o in bpy.data.objects if insertable_bridge(o) is not None]
+    doomed = set()
+    for ob in bridges.values():
+        meta = _meta(ob)
+        for _, t in drop_deleted_vias(dict(meta)):
+            if t is None:
+                continue
+            for q, tq in bridge_partners(ob, t, partners):
+                qm = _meta(q) or {}
+                for n, t0 in zip(qm.get("vias", []), qm.get("via_at", [])):
+                    if abs(t0 - tq) < 1e-3 and n in bpy.data.objects:
+                        doomed.add(n)
+    for n in doomed:
+        if _only_a_via(n):
+            bpy.data.objects.remove(bpy.data.objects[n])
+            names.add(n)
+            bridges.update((u.name, u) for u in _via_users(n))
+    rebuilt = []
+    for ob in bridges.values():
+        status, _ = rebuild(ob, context)
+        if status == "ok":
+            rebuilt.append(ob.name)
+    if rebuilt:
+        rebuilt += update_chain(rebuilt, context)["ok"]
+    return rebuilt
+
+
+def _only_a_via(name):
+    """True if no recipe reads `name` other than as a via curve."""
+    for ob in bpy.data.objects:
+        meta = _meta(ob) if META_KEY in ob else None
+        if meta and name in _inputs(meta) and name not in (meta.get("vias") or []):
+            return False
+    return True
+
+
+def _vias_timer():
+    ctx = bpy.context
+    if not _vias_gone:
+        return None
+    try:
+        if _busy_elsewhere(ctx):
+            return 0.2
+        names = set(_vias_gone)
+        _vias_gone.clear()
+        _state["busy"] = True
+        try:
+            rebuilt = drop_vias(names, ctx)
+        finally:
+            _state["busy"] = False
+        for name in rebuilt:
+            ob = bpy.data.objects.get(name)
+            if ob is not None:
+                _state["fps"][name] = _signature(ob)
+        if rebuilt:
+            follow_renames()
+            ctx.scene.spline_surface.live_note = (
+                "via curves deleted: %s rebuilt without them" % ", ".join(sorted(set(rebuilt))))
+            _undo_push(ctx, "Spline Surface: Drop Via Curves")
+    except Exception:
+        traceback.print_exc()
+        _vias_gone.clear()
+    return None
 
 
 def _defer(names):
@@ -489,6 +585,8 @@ def _on_load(*_):
     # session_uids belong to the previous file
     _uids.clear()
     _missing.clear()
+    _vias_gone.clear()
+    _vias_kept.clear()
     FAILED.clear()
     _deferred.clear()
     _prime()
@@ -516,6 +614,12 @@ def _deferred_resync():
 @persistent
 def _on_undo(*_):
     _reset()
+    _vias_gone.clear()
+    # a via curve missing now was dropped by a step just undone: dropping it
+    # again would undo the undo (Regenerate still drops it)
+    _vias_kept.update(n for ob in bpy.data.objects if META_KEY in ob
+                      for n in ((_meta(ob) or {}).get("vias") or [])
+                      if n not in bpy.data.objects)
     _deferred.clear()   # the undone state is resynced in place; never extrude right after undo
     # leave the undo system alone while it is still restoring; fix up right after
     if not bpy.app.timers.is_registered(_deferred_resync):
