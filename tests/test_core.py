@@ -1213,6 +1213,18 @@ def test_t_junctions():
     # Endpoints never hit their own edge; tighter rel_tol drops the off-chord one.
     hits = t_junctions(P, E, [0, 1, 2], abs_tol=1e-4, rel_tol=0.01)
     assert hits == {}
+    # v0.92.1: in a cusp's thin wedge, a vertex of the far side lies within the
+    # allowance of an edge too. With patch ids, a vertex joins only the nearest
+    # edge it hits, never its own patch's: edge 0-1 (patch 0) and edge 5-6
+    # (patch 1) both run past vertex 2 (patch 2, on 5-6); vertex 7 (patch 1) is
+    # 5-6's own and lies near 0-1 only.
+    P = np.array([[0, 0, 0], [1, 0, 0], [0.5, 0.012, 0],
+                  [0, 0, 0], [0, 0, 0], [0, 0.01, 0], [1, 0.014, 0], [0.7, 0.0128, 0]], float)
+    E = np.array([[0, 1], [5, 6]])
+    loose = t_junctions(P, E, [2, 7], abs_tol=1e-4)
+    assert {v for items in loose.values() for _, v in items} == {2, 7} and len(loose) == 2
+    hits = t_junctions(P, E, [2, 7], abs_tol=1e-4, edge_patch=[0, 1], vert_patches={2: {2}, 7: {1}})
+    assert [v for _, v in hits.get(1, [])] == [2] and [v for _, v in hits.get(0, [])] == [7]
 
 
 def test_curve_detail():

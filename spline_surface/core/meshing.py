@@ -122,7 +122,7 @@ def chord_allowance(points, edges, base=0.05, cap=0.25):
     return out
 
 
-def t_junctions(points, edges, verts, abs_tol, rel_tol=0.05):
+def t_junctions(points, edges, verts, abs_tol, rel_tol=0.05, edge_patch=None, vert_patches=None):
     """Vertices lying on the inside of an edge they don't belong to.
 
     points: (n, 3) vertex positions; edges: (m, 2) vertex indices of the
@@ -131,6 +131,11 @@ def t_junctions(points, edges, verts, abs_tol, rel_tol=0.05):
     max(abs_tol, rel_tol * edge length) of it - the relative part lets a
     curved seam's vertex sit off the coarse side's straight chord. rel_tol may
     be one value per edge (a chord across a tight bend sags further).
+    edge_patch (one patch id per edge) and vert_patches ({vertex: set of patch ids})
+    keep a vertex off its own patch's edges; a vertex then joins only the nearest
+    edge it hits. In a cusp (a hole's sides meeting tangent) the far side of the
+    thin wedge lies within the allowance too, and stitching across it made edges
+    with three to six faces and holes beside them.
     Returns {edge row: [(fraction along the edge, vertex index)]}, sorted.
     """
     P = np.asarray(points, float)
@@ -146,6 +151,12 @@ def t_junctions(points, edges, verts, abs_tol, rel_tol=0.05):
         d = np.linalg.norm(A + f[:, None] * AB - p, axis=1)
         clear = (np.linalg.norm(p - A, axis=1) > abs_tol) & (np.linalg.norm(p - B, axis=1) > abs_tol)
         ok = (E != v).all(axis=1) & (f > 1e-3) & (f < 1 - 1e-3) & (d < tol) & clear
+        if edge_patch is not None:
+            own = vert_patches.get(v, ()) if vert_patches is not None else ()
+            ok &= ~np.isin(np.asarray(edge_patch), list(own))
+            if ok.any():
+                best = np.nonzero(ok)[0][np.argmin(d[ok])]
+                ok &= d <= d[best] + abs_tol
         for e in np.nonzero(ok)[0]:
             hits.setdefault(int(e), []).append((float(f[e]), int(v)))
     for e in hits:

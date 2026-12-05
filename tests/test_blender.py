@@ -482,6 +482,49 @@ def fillet_twice_radius():
     assert abs(json.loads(bpy.data.objects[C][META_KEY])["fillet"]["radius"] - 0.2) < 1e-12
 
 
+def to_mesh_cusped_fill():
+    """v0.92.1: To Mesh of a Fill Hole in a hole with cusps (tests/cusp_hole.json:
+    three tubes' crotch blends) has no edge with three or more faces and no face
+    turned the wrong way. The far side of the thin wedge used to be stitched in
+    (51 crowded edges and holes beside them on test-08)."""
+    import bmesh
+    from spline_surface.bridge.write_surface import build_surface_data
+    from spline_surface.recipe import store_meta
+    ctx = bpy.context
+    data = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cusp_hole.json")))
+    off = np.array([0.0, 0.0, -900.0])
+    names = []
+    for i, p in enumerate(data["patches"]):
+        net = np.array(p["net"]) + off
+        cu = build_surface_data("Cusp%d" % i, net, 12, tuple(p["orders"]))
+        ob = bpy.data.objects.new(cu.name, cu)
+        ctx.collection.objects.link(ob)
+        store_meta(ob, {"method": "raw", "sources": [], "net": net.tolist(), "orders": list(p["orders"])})
+        names.append((ob.name, p["edge"]))
+    ctx.view_layer.update()
+    for o in ctx.scene.objects:
+        o.select_set(False)
+    assert bpy.ops.spline_surface.fill_hole(picks=";".join("%s:%s" % n for n in names)) == {'FINISHED'}
+    fills = list(ctx.selected_objects)
+    for o in ctx.scene.objects:
+        o.select_set(o in fills or o.name in [n for n, _ in names])
+    ctx.view_layer.objects.active = fills[0]
+    assert bpy.ops.spline_surface.to_mesh() == {'FINISHED'}
+    bm = bmesh.new()
+    bm.from_mesh(ctx.active_object.data)
+    crowded = sum(len(e.link_faces) > 2 for e in bm.edges)
+    wrong = 0
+    for e in bm.edges:
+        if len(e.link_faces) == 2:
+            a, b = (next(lp for lp in f.loops if lp.edge == e) for f in e.link_faces)
+            wrong += a.vert == b.vert
+    print("to mesh cusped fill: %d faces, crowded edges %d, wrong-way %d" % (len(bm.faces), crowded, wrong))
+    bm.free()
+    assert crowded == 0 and wrong == 0
+    for o in fills + [bpy.data.objects[n] for n, _ in names] + [ctx.active_object]:
+        bpy.data.objects.remove(o)
+
+
 def deferred_rebuilds():
     """Live Update's depsgraph handler only moves control points: a patch whose
     point count changes is rebuilt later by run_deferred() (a datablock made in
@@ -3027,6 +3070,7 @@ def run():
     match_links_far_move()
     refine_keeps_following()
     fillet_twice_radius()
+    to_mesh_cusped_fill()
     even_gap_follows()
     split_keeps_links()
     deferred_rebuilds()

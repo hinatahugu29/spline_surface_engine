@@ -9,9 +9,10 @@ from . import zebra
 from .recipe import world_net
 
 
-def _stitch_t_junctions(bm, dist):
+def _stitch_t_junctions(bm, dist, which=None):
     """Split boundary edges where another patch's boundary vertex sits on them,
-    so the following merge closes the seam. Returns the number of splits."""
+    so the following merge closes the seam (`which`: the face layer of patch
+    ids, so no vertex joins its own patch's edge). Returns the number of splits."""
     import bmesh
     bm.verts.index_update()
     verts = list(bm.verts)
@@ -21,8 +22,13 @@ def _stitch_t_junctions(bm, dist):
     P = np.array([v.co for v in verts])
     E = np.array([[e.verts[0].index, e.verts[1].index] for e in boundary])
     candidates = sorted({v.index for e in boundary for v in e.verts})
+    edge_patch = vert_patches = None
+    if which is not None:
+        edge_patch = [e.link_faces[0][which] for e in boundary]
+        vert_patches = {i: {f[which] for f in verts[i].link_faces} for i in candidates}
     count = 0
-    for row, items in t_junctions(P, E, candidates, dist, chord_allowance(P, E)).items():
+    for row, items in t_junctions(P, E, candidates, dist, chord_allowance(P, E),
+                                  edge_patch, vert_patches).items():
         start, end = boundary[row].verts
         edge = boundary[row]
         prev = 0.0
@@ -87,6 +93,79 @@ def _split_ngons(bm):
     return cuts
 
 
+def _edge_clusters(edges):
+    """Groups of the given edges that touch each other (share a vertex)."""
+    pool, out = set(edges), []
+    while pool:
+        stack = [pool.pop()]
+        group = []
+        while stack:
+            x = stack.pop()
+            group.append(x)
+            for v in x.verts:
+                for y in v.link_edges:
+                    if y in pool:
+                        pool.discard(y)
+                        stack.append(y)
+        out.append(group)
+    return out
+
+
+def _close_cusps(bm, dist):
+    """Collapse the slivers left at the tip of a cusp (a hole's sides meeting
+    tangent, filled by Fill Hole). There the wedge between the sides is narrower
+    than the mesh's spacing: the three patches' rows pile up into edges with
+    three or more faces, faces turned the wrong way and small holes.
+
+    Only small clusters of such edges count as a tip (a moulding sharing a seam
+    with two panels makes a long chain of them, which is left as it is and
+    marked), and only holes right next to a tip. Their vertices and their
+    neighbours are merged at a share of the edges around them, a little more
+    each time until the tip is clean. Returns the number of tips found."""
+    import bmesh
+    if not bm.edges:
+        return 0
+    spacing = float(np.median([e.calc_length() for e in bm.edges]))
+
+    def tips_now(centres):
+        tips = []
+        for group in _edge_clusters([e for e in bm.edges if len(e.link_faces) > 2]):
+            pts = np.array([v.co for x in group for v in x.verts])
+            if np.ptp(pts, axis=0).max() <= 2.0 * spacing:
+                tips += group
+                centres.append(pts.mean(0))
+        if centres:
+            C = np.array(centres)
+            for loop in _edge_clusters([e for e in bm.edges if e.is_boundary]):
+                pts = np.array([v.co for x in loop for v in x.verts])
+                if (np.ptp(pts, axis=0).max() <= 2.0 * spacing
+                        and np.linalg.norm(C - pts.mean(0), axis=1).min() <= 3.0 * spacing):
+                    tips += loop
+        return tips
+
+    centres = []
+    tips = tips_now(centres)
+    found = len(centres)
+    for share in CUSP_MERGE:
+        for _ in range(4):
+            if not tips:
+                return found
+            verts = {v for e in tips for v in e.verts}
+            verts |= {w for v in list(verts) for e in v.link_edges for w in e.verts}
+            lengths = [e.calc_length() for v in verts for e in v.link_edges]
+            before = len(bm.verts)
+            bmesh.ops.remove_doubles(bm, verts=list(verts),
+                                     dist=max(dist, share * float(np.median(lengths))))
+            bmesh.ops.dissolve_degenerate(bm, dist=dist, edges=bm.edges)
+            tips = tips_now(centres)
+            if len(bm.verts) == before:
+                break
+    return found
+
+
+CUSP_MERGE = (0.5, 0.75, 1.0)   # _close_cusps: merge distances tried, of the edges around a tip
+
+
 NON_MANIFOLD = "non_manifold"   # point attribute / vertex group: where 3+ patches share an edge
 
 
@@ -146,9 +225,10 @@ def weld_mesh(name, surfaces, resolution, context=None, quads=True, curve_detail
                 f[which] = k
     dist = 1e-4 * max(size, 1e-3)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=dist)
-    if _stitch_t_junctions(bm, dist):
+    if _stitch_t_junctions(bm, dist, which):
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=dist)
     bmesh.ops.dissolve_degenerate(bm, dist=dist, edges=bm.edges)
+    _close_cusps(bm, dist)
     if quads:
         _split_ngons(bm)
     for f in bm.faces:
