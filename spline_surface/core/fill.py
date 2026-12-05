@@ -22,6 +22,9 @@ from .nurbs import basis_matrix, clamped_knots, eval_points, fit_polyline_tangen
 
 MIN_POINTS = 6  # three rows from each side for G2
 STAR_POINTS = 13  # corner quads of N-sided fills: finer, so corner averaging stays local
+CUSP_ANGLE = 30.0  # a quad corner opening less than this (deg) is a cusp: near it the
+CUSP_SHARE = 0.15   # sides' tangent rows reach at most this share of the wedge's width
+CUSP_SIDE_REACH = 0.3  # ... and an N-sided fill with cusps reaches this much less from its sides
 
 
 def _structure(na, ka, nb, kb, min_points=MIN_POINTS, max_spans=64):
@@ -116,7 +119,7 @@ def _side_normal(side, t=0.5):
 
 
 def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first=False,
-             inside=None, lead=None):
+             inside=None, lead=None, cusp=False):
     """One patch from four loop-oriented sides (c0->c1, c1->c2, c2->c3, c3->c0).
 
     More points (min_points) keep the averaged corner zones small. With
@@ -127,6 +130,9 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
     rows next to them still come from the sides.
     lead: the side (0-3) whose curvature rows win where they overlap another
     side's near a corner (the quad cap's outline: the tube's own G2 there).
+    cusp: near a corner opening less than CUSP_ANGLE, the sides' tangent rows reach
+    at most CUSP_SHARE of the width between the two sides (holes with cusps only:
+    the quad cap's narrow corners keep their exact G2 rows).
     """
     s0, s1, s2, s3 = loop
     # Coons sides: bottom c0->c1, right c1->c2, top c3->c2, left c0->c3.
@@ -156,6 +162,37 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
     if continuity != 'G0':
         width_v = np.linalg.norm(B[0] - Tp[0], axis=1).mean()
         width_u = np.linalg.norm(L[0] - R[0], axis=1).mean()
+        # At a cusp (two sides leaving a corner the same way, as where two blends
+        # meet a tube along its seam line) the hole is a thin wedge, but each side's
+        # tangent rows reach as far there as in the middle: they cross the other
+        # side's and the patch folds over in the wedge. Near such a corner a side's
+        # rows reach at most a share of the wedge's width at that point.
+        def opening(a, b):
+            c = np.dot(a, b) / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-24)
+            return np.degrees(np.arccos(np.clip(c, -1.0, 1.0)))
+        angle = [opening(B[0][1] - B[0][0], L[0][1] - L[0][0]),
+                 opening(B[0][-2] - B[0][-1], R[0][1] - R[0][0]),
+                 opening(Tp[0][1] - Tp[0][0], L[0][-2] - L[0][-1]),
+                 opening(Tp[0][-2] - Tp[0][-1], R[0][-2] - R[0][-1])]
+        # the side met at each end of each side (bottom, top, left, right) and corner
+        meets = {0: ((0, L), (1, R)), 1: ((2, L), (3, R)), 2: ((0, B), (2, Tp)), 3: ((1, B), (3, Tp))}
+
+        def cusp_cap(side_i, E, T, alpha, n, k):
+            m = len(E)
+            s = greville(m, ku if side_i < 2 else kv)
+            reach = np.linalg.norm(T, axis=1) * alpha / basis_matrix(n, k, 0.0, 1)[0][1]
+            cap = np.ones(m)
+            for end, (corner, other) in enumerate(meets[side_i]):
+                if angle[corner] >= CUSP_ANGLE:
+                    continue
+                line = other[0]
+                a0, ab = line[:-1], line[1:] - line[:-1]
+                f = np.clip(((E[:, None] - a0[None]) * ab[None]).sum(2)
+                            / np.maximum((ab * ab).sum(1), 1e-30)[None], 0.0, 1.0)
+                width = np.linalg.norm(a0[None] + f[..., None] * ab[None] - E[:, None], axis=2).min(1)
+                limit = np.minimum(1.0, CUSP_SHARE * width / np.maximum(reach, 1e-30))
+                cap = np.minimum(cap, limit)
+            return alpha if np.all(cap >= 1.0) else alpha * cap[:, None]
         acc = np.zeros_like(net)
         cnt = np.zeros(net.shape[:2] + (1,))
         for side_i, (rows_, n, k, width, inner) in enumerate((
@@ -170,6 +207,8 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
                 alpha = rows_[3]  # reach fixed by the caller (N-sided quads)
             else:
                 alpha = tension * width / max(np.linalg.norm(T, axis=1).mean(), 1e-12)
+            if cusp:
+                alpha = cusp_cap(side_i, E, T, alpha, n, k)
             # A side without curvature rows (A None) is joined with G1 only.
             rows = _taylor_rows(E, T, A, n, k, alpha, 'G1' if A is None else continuity)
             for j, r in enumerate(rows, 1):
@@ -272,6 +311,7 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None):
         along.append(basis_matrix(n, k, 0.5, 1)[0] @ E)
         into.append(None if T is None else basis_matrix(n, k, 0.5)[0] @ T)
     c0 = np.mean(mids, axis=0)
+    cusped = max(_corner_turn(loop)) > 180.0 - CUSP_ANGLE
     for i in range(N):
         if into[i] is None:  # curve side: head for the middle, flat to the centre normal
             d = c0 - mids[i]
@@ -280,6 +320,25 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None):
     # Each middle "aims" at the centre along its cross tangent; average the aims.
     if centre is None:
         centre = np.mean([m + d * np.linalg.norm(c0 - m) for m, d in zip(mids, into)], axis=0)
+        if cusped:
+            # A hole with cusps (a triangle with sides curving in, between three
+            # blends that meet tubes along their seam lines) is thin near its corners
+            # and its sides' middles aim at a point near the longest side: the
+            # quads crowd and fold there. Its area's centroid (in the hole's plane)
+            # is well inside; the height off that plane stays as aimed.
+            ring = np.concatenate([basis_matrix(len(E), k, np.linspace(0, 1, 40, endpoint=False)) @ E
+                                   for (E, _, _), k, _ in ((s_[0][:3], s_[1], s_[2]) for s_ in loop)])
+            e1 = ring[0] - c0
+            e1 = e1 - np.dot(e1, nc) * nc
+            e1 /= max(np.linalg.norm(e1), 1e-12)
+            e2 = np.cross(nc, e1)
+            x, y = (ring - c0) @ e1, (ring - c0) @ e2
+            cross = x * np.roll(y, -1) - np.roll(x, -1) * y
+            area = cross.sum() / 2.0
+            if abs(area) > 1e-12:
+                cx = ((x + np.roll(x, -1)) * cross).sum() / (6.0 * area)
+                cy = ((y + np.roll(y, -1)) * cross).sum() / (6.0 * area)
+                centre = c0 + cx * e1 + cy * e2 + np.dot(centre - c0, nc) * nc
 
     # Corner compatibility, so neighbouring quads see the same tangents:
     # - at a side's middle the spoke leaves along the side's cross tangent
@@ -294,7 +353,12 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None):
         L = np.linalg.norm(centre - mids[i])
         t_vec = into[i] * L if T is None else basis_matrix(len(E), k, 0.5)[0] @ T
         T_mid.append(t_vec)
-        alpha.append(L / max(np.linalg.norm(t_vec), 1e-12) * tension)
+        # A hole with cusps folds where its sides' tangent rows run into its thin
+        # wedges, also past the stretch the width cap in quad_net covers: every side
+        # (and the spoke leaving its middle, to stay compatible there) reaches less.
+        # The rows keep their direction, so the fill still meets its sides G1 / G2.
+        alpha.append(L / max(np.linalg.norm(t_vec), 1e-12) * tension
+                     * (CUSP_SIDE_REACH if cusped else 1.0))
         dc = mids[i] - centre
         dc = dc - np.dot(dc, nc) * nc
         dirs.append(dc / max(np.linalg.norm(dc), 1e-12))
@@ -326,7 +390,7 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None):
         spoke_j = ([Ej, Xj, zero, 1.0], 6, 0.0)      # m_j -> centre, pointing into quad j
         spoke_p = ([Ep, Yp, zero, 1.0], 6, 0.0)      # m_{j-1} -> centre, into quad j
         loop_j = [first, spoke_j, _rev(spoke_p), second]
-        quads.append(quad_net(loop_j, continuity, tension, STAR_POINTS, g1_first=True))
+        quads.append(quad_net(loop_j, continuity, tension, STAR_POINTS, g1_first=True, cusp=cusped))
     return quads
 
 
@@ -1190,7 +1254,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     if len(loop) < 3:
         raise ValueError("two sides can only be filled radially")
     if len(loop) == 4:
-        nets = [quad_net(loop, continuity, tension, STAR_POINTS, g1_first=True)]
+        nets = [quad_net(loop, continuity, tension, STAR_POINTS, g1_first=True,
+                         cusp=max(_corner_turn(loop)) > 180.0 - CUSP_ANGLE)]
     elif grid is not None:
         centre, normal = grid
         normal = normal * (1.0 if np.dot(normal, ref) >= 0 else -1.0)

@@ -4,6 +4,7 @@
 
 | バージョン | 日付 | 内容 |
 |---|---|---|
+| 0.92.0 | 2026-12-05 | Fill Hole: a hole whose sides meet tangent at its corners (cusps, as between the blends in the crotch of three tubes) is filled without folding over: the centre the pieces share sits at the hole's area centroid instead of near its longest side, and the sides' tangent rows reach less into its thin wedges. Seam measurement along part of an edge (Diagnose, Seam Colors, Check Continuity) skips the point where a patch's two directions run together (a cusp corner, which has no normal), so a cusped fill reads the few degrees left next to the cusp instead of about 60. |
 | 0.91.4 | 2026-12-04 | Fillet: a fillet over patches filleted before (for example a first round replaced by a Bridge Edges chamfer, then both of its seams filleted) can change its radius again. Rebuilding the earlier fillet inside the later one dropped the later one's untrimmed patches, so the radius gizmo failed or left steps between the pieces. |
 | 0.91.3 | 2026-12-04 | Fillet: two seams that run on into each other (one edge split across two pairs of patches) filleted together no longer get a lens of corner patches where their fillets meet; the two fillets simply join end to end. |
 | 0.91.2 | 2026-12-03 | Follow Arrows: the arcs bulge across the view, towards the patch's front, and are bent again for every view as it is drawn (the arrowhead and label follow). They bulged in one fixed direction, so an arc to a patch straight above its source (an Offset) could shrink to a short line seen from the side |

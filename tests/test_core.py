@@ -477,6 +477,34 @@ def test_fill_nsided():
             assert m["gap"] < 1e-9 and m["angle"] < 1.0, (n_sides, j, m)
 
 
+def test_fill_cusped_hole():
+    """v0.92.0: a hole whose sides meet tangent at its corners (cusps: the
+    three blends in the crotch of three tubes, tests/cusp_hole.json) is filled
+    without folds, and its seams measure the fill next to the cusps, not the
+    corner point itself, which has no normal."""
+    import json
+    from core.fill import fill_patches, side_from_patch
+    from core.continuity import partial_contact
+    data = json.load(open(os.path.join(os.path.dirname(__file__), "cusp_hole.json")))
+    patches = [(np.array(p["net"]), tuple(p["orders"])) for p in data["patches"]]
+    sides = [side_from_patch(P, o, p["edge"]) for (P, o), p in zip(patches, data["patches"])]
+    parts = fill_patches(sides, 'G2', 1.0, 1e-3, 'AUTO', merge=True, quad=True)
+    g = np.linspace(0, 1, 81)
+    U, V = [a.ravel() for a in np.meshgrid(g, g)]
+    flipped = total = 0
+    for P, o in parts:
+        n = np.cross(nurbs.eval_points(P, o, U, V, 1, 0), nurbs.eval_points(P, o, U, V, 0, 1))
+        flipped += (n[:, 0] * np.sign(np.median(n[:, 0])) < 0).sum()   # the hole faces x
+        total += len(n)
+    worst = max((partial_contact(P, R, 1e-3, o, ro) or {"angle": 0.0})["angle"]
+                for P, o in parts for R, ro in patches)
+    print("cusped hole: %d parts, folded %.4f of it, meets its sides within %.2f deg"
+          % (len(parts), flipped / total, worst))
+    # it used to fold over 5 % of it (the star's centre sat on the longest side,
+    # the sides' tangent rows crossed in the wedges) and read 61 deg at a cusp
+    assert flipped / total < 0.005 and worst < 5.0
+
+
 def test_fill_g0_flat_lid():
     from core.fill import fill_patches, side_from_patch
     # A planar hole whose neighbours tilt up away from it (a bowl rim): G1/G2

@@ -258,12 +258,15 @@ def grade(m, gap_rel=1e-4, angle_deg=0.1, curv_rel=0.02):
     return "G2"
 
 
+PINCH_SIN = 0.05   # partial seams: no normal where a patch's two directions are this close
+
 _EDGE_UV = {'U0': lambda t: (0 * t, t), 'U1': lambda t: (0 * t + 1, t),
             'V0': lambda t: (t, 0 * t), 'V1': lambda t: (t, 0 * t + 1)}
 
 
-def _edge_samples(P, orders, edge, t):
-    """Points and unit normals along an edge.
+def _edge_samples(P, orders, edge, t, pinch=False):
+    """Points and unit normals along an edge (with pinch: also where the surface
+    has no reliable normal, its two directions within PINCH_SIN of each other).
 
     The normal is taken right on the edge. Only where the surface is degenerate
     there (a collapsed corner, no normal) is it taken a hair inside: always
@@ -271,13 +274,18 @@ def _edge_samples(P, orders, edge, t):
     sides of a seam then read their normals at different points (0.2-0.5 deg)."""
     u, v = _EDGE_UV[edge](t)
     pts = eval_points(P, orders, u, v)
-    n = np.cross(eval_points(P, orders, u, v, 1, 0), eval_points(P, orders, u, v, 0, 1))
+    du, dv = eval_points(P, orders, u, v, 1, 0), eval_points(P, orders, u, v, 0, 1)
+    n = np.cross(du, dv)
     size = np.linalg.norm(n, axis=1)
     bad = size < 1e-9 * max(size.max(), 1e-30)
     if bad.any():
         ui, vi = np.clip(u[bad], 1e-4, 1 - 1e-4), np.clip(v[bad], 1e-4, 1 - 1e-4)
         n[bad] = np.cross(eval_points(P, orders, ui, vi, 1, 0), eval_points(P, orders, ui, vi, 0, 1))
-    return pts, n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-24)
+    unit = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-24)
+    if not pinch:
+        return pts, unit
+    sin = size / np.maximum(np.linalg.norm(du, axis=1) * np.linalg.norm(dv, axis=1), 1e-30)
+    return pts, unit, (sin < PINCH_SIN) & ~bad
 
 
 def partial_contact(Pa, Pb, tol, orders_a=None, orders_b=None, samples=41, dense=241):
@@ -302,7 +310,7 @@ def partial_contact(Pa, Pb, tol, orders_a=None, orders_b=None, samples=41, dense
     edges_b = {eb: _edge_samples(Pb, orders_b, eb, td) for eb in EDGES}
     best = None
     for ea in EDGES:
-        pa, na = _edge_samples(Pa, orders_a, ea, t)
+        pa, na, pinched = _edge_samples(Pa, orders_a, ea, t, pinch=True)
         lo, hi = pa.min(0) - tol, pa.max(0) + tol
         for eb in EDGES:
             pb, nb = edges_b[eb]
@@ -325,10 +333,14 @@ def partial_contact(Pa, Pb, tol, orders_a=None, orders_b=None, samples=41, dense
             # on a tight fillet the normal turns about a degree between samples
             idx = np.arange(len(t))[on]
             foot = td[seg[idx]] + f[idx, seg[idx]] * (td[1] - td[0])
-            _, nb_on = _edge_samples(Pb, orders_b, eb, foot)
+            _, nb_on, pinched_b = _edge_samples(Pb, orders_b, eb, foot, pinch=True)
             ang = np.degrees(np.arccos(np.clip(np.abs((na[on] * nb_on).sum(1)), 0.0, 1.0)))
+            # A fill's corner in a cusp of its hole (two sides meeting tangent) has its
+            # two directions run together: no normal to compare there, only around it
+            sharp = ~(pinched[on] | pinched_b)
             cand = {"edge_a": ea, "edge_b": eb, "gap": float(gap[on].max()),
-                    "angle": float(ang.max()), "length": float(length)}
+                    "angle": float(ang[sharp].max() if sharp.any() else ang.max()),
+                    "length": float(length)}
             if best is None or length > best["length"]:
                 best = cand
     return best
