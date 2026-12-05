@@ -173,5 +173,5 @@
 | 床と壁がそれぞれ継ぎ目に沿って2枚に分かれた所で、その2本の継ぎ目を一度に Fillet（Fill Corners オン）（v0.91.3） | 2本のフィレットが端どうしでそのままつながり、間にレンズ形の角の面ができない。報告が「0 corner(s) filled」 |
 | フィレットした所を消して Bridge Edges（G0）で面取りにし、その両側の継ぎ目をもう一度 Fillet。そのあと半径の矢印（ギズモ）をドラッグ（v0.91.4） | 半径が変わり、面取りとフィレットのあいだ、並んだ面のあいだに段差やすき間ができない。エラーが出ない |
 | `test-07.blend`（3本の筒の股）で、Fill Hole の3枚を消して、股の3枚の Bridge Edges の開いた辺をクリックして Enter（v0.92.0） | 穴を3枚で埋め、Zebra で縞が角の近くでも折れ返らない。Diagnose の G0 の数字が数度（前は約 60°）。角のすぐ近くの細い所に、わずかな折れは残る |
-| `test-08.blend`（両側を Fill Hole した3本の筒の股）で全部選んで To Mesh（v0.92.1） | 「not manifold」の警告が出ない。Select > Select All by Trait > Non Manifold で、筒の3つの開いた端だけが選ばれる（角の所に穴や重なりがない） |
+| `test-08.blend`（両側を Fill Hole した3本の筒の股）で全部選んで To Mesh（v0.92.1） | 「not manifold」の警告が出ない。Select > Select All by Trait > Non Manifold で、筒の3つの開いた端のほかは、角の1か所に小さな三角の穴が残る程度（前は6か所の角に重なった辺と穴） |
 | 判断してほしいこと | Separate Extras を既定でオンにしたいか |
