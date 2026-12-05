@@ -306,6 +306,41 @@ def test_fill_hole_g2():
         assert abs(mid[2] - (0.1 * 2.25 - 0.05 * 2.25 + 0.08 * 2.25 + 0.01 * 3.375)) < 0.02, mid
 
 
+def test_blend_tube_halves_share_sides():
+    """v0.92.2: bridging two tube ends half by half (reach='corners') gives two
+    bridges with the same curve along the edges they share, so the pipe closes
+    (with reach='mean' each bridge took its reach from its own whole edge:
+    a 0.003 gap that To Mesh left open). The ends differ: a tilted oval end
+    whose halves are parametrised differently, and a round one."""
+    from core.blend import blend_net
+    from core.continuity import find_shared_edge
+
+    def half(centre, axis_z, rx, ry, a0, a1, speed):
+        t = np.linspace(0, 1, 6) ** speed                   # uneven along the rim
+        ang = np.radians(a0 + (a1 - a0) * t)
+        rows = []
+        for h in np.linspace(-1.5, 0, 4):                   # V1 (h = 0) is the open end
+            ring = [centre + np.array([rx * np.cos(a), ry * np.sin(a), 0]) + axis_z * h for a in ang]
+            rows.append(ring)
+        return np.array(rows).transpose(1, 0, 2), (6, 4)
+
+    up = np.array([0, 0.3, 1.0])
+    A1 = half(np.array([0, 0, 0.0]), up, 1.2, 1.0, 0, 180, 1.0)
+    A2 = half(np.array([0, 0, 0.0]), up, 1.2, 1.0, 180, 360, 1.4)
+    down = np.array([0, 0, -1.0])
+    B1 = half(np.array([0.4, -3, 4.0]), down, 1.0, 1.0, 0, 180, 1.0)
+    B2 = half(np.array([0.4, -3, 4.0]), down, 1.0, 1.0, 180, 360, 1.0)
+    gaps = {}
+    for reach in ('mean', 'corners'):
+        (P, p), (Q, q) = (blend_net(*A1, 'V1', *B1, 'V1', 'G2', 1.0, reach=reach),
+                          blend_net(*A2, 'V1', *B2, 'V1', 'G2', 1.0, reach=reach))
+        sh = find_shared_edge(P, Q, 0.05, p, q)
+        assert sh is not None, reach
+        gaps[reach] = sh[3]
+    print("tube halves bridged: side gap with mean reach %.4f, corner reach %.2g" % (gaps['mean'], gaps['corners']))
+    assert gaps['corners'] < 1e-9 and gaps['mean'] > 1e-3
+
+
 def test_blend_bridge_g2():
     from core.blend import blend_net
     A, B = _poly_patch(0, 1), _poly_patch(2, 1)

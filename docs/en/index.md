@@ -67,6 +67,8 @@ title: User guide
 <h3>Openings (windows, lights)</h3>
 <p>The add-on does not cut holes into a patch. Instead, surround the opening with several patches: draw the panel outline and the opening outline, connect their corners with curves, and build one <strong>Coons</strong> patch per side. <strong>Project Curve</strong> lays a flat outline onto an existing surface. Round the opening's edge with <strong>Flange</strong> or <strong>Fillet</strong>.</p>
 
+<h3>Joining two tube ends (extending a pipe)</h3>
+<p>Bridge each half of one end to the matching half of the other: <strong>Bridge Edges</strong> twice, at G2 if you like. The two bridges share the edges between them exactly (since 0.92.2), so the pipe closes and To Mesh welds it.</p>
 <h3>Closing a tube end</h3>
 <p>Click every edge around the open end and press Enter (<strong>Fill Hole</strong>). A smooth outline is closed with a <strong>Quad Cap</strong>: a middle patch and four around it, G2 to the tube all round, with no centre point where the patches pinch together (so To Mesh gives clean quads). Where the outline turns from straight to round (a rounded rectangle, as Curve Fillet makes it), the outer ring is split at each such change, so a rounded rectangle gets 8 around a middle of 2 &times; 2. Tension sets how far the dome bulges; Continuity G0 gives a flat lid. An outline with a real corner, or one that mixes curves and patch edges, is filled with <strong>Radial</strong> instead (one patch per side, meeting at a centre point).</p>
 

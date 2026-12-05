@@ -272,6 +272,9 @@ class SS_OT_bridge_edges(_EdgePairPicker, bpy.types.Operator):
         meta = super()._meta()
         meta["flip"] = self.flip
         meta["curve_tangent"] = self.curve_tangent
+        # v0.92.2: reach from the edges' ends, so two bridges between the halves of
+        # two tube ends share their side curves (older bridges keep 'mean')
+        meta["reach"] = 'corners'
         return meta
 
     def execute(self, context):

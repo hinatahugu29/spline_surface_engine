@@ -158,7 +158,8 @@ def compute_blend(sources, meta, settings):
         return net, orders, err
     Pb, ob = world_net(sources[1])
     net, orders = blend_net(Pa, oa, meta["edges"][0], Pb, ob, meta["edges"][1],
-                            meta["continuity"], meta.get("tension", 1.0), meta.get("flip", False))
+                            meta["continuity"], meta.get("tension", 1.0), meta.get("flip", False),
+                            meta.get("reach", 'mean'))
     return net, orders, None
 
 

@@ -14,11 +14,15 @@ DEGREE = 5
 
 
 def blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
-              continuity='G2', tension=1.0, flip=False):
+              continuity='G2', tension=1.0, flip=False, reach='mean'):
     """Net of the patch bridging edge_a of Pa and edge_b of Pb.
 
     Edge ends are paired so the bridge does not twist; `flip` pairs them the
-    other way. Returns (net, orders).
+    other way. reach: how far the tangent rows reach into the bridge (one
+    length per side, so the Taylor rows stay exact): 'mean' from the whole
+    edges' width and tangents; 'corners' from the two ends only, so bridges
+    between neighbouring pieces of two rings (the two halves of two tube ends)
+    build the same curve along the edge they share. Returns (net, orders).
     """
     if continuity not in ('G0', 'G1', 'G2'):
         raise ValueError("continuity must be G0, G1 or G2")
@@ -47,6 +51,15 @@ def blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
         # Constant reach per side keeps the Taylor rows exact (pure rescaling).
         ha = tension * width / max(np.linalg.norm(Ta, axis=1).mean(), 1e-12)
         hb = tension * width / max(np.linalg.norm(Tb, axis=1).mean(), 1e-12)
+        if reach == 'corners':
+            # (within half and twice the edge-wide reach: a collapsed corner,
+            # whose tangent vanishes, must not blow the bridge up)
+            ends = [0, -1]
+            w = np.linalg.norm(Ea[ends] - Eb[ends], axis=1).mean()
+            ha = np.clip(tension * w / max(np.linalg.norm(Ta[ends], axis=1).mean(), 1e-12),
+                         0.5 * ha, 2.0 * ha)
+            hb = np.clip(tension * w / max(np.linalg.norm(Tb[ends], axis=1).mean(), 1e-12),
+                         0.5 * hb, 2.0 * hb)
         rows[1] = Ea + ha * Ta / d
         rows[d - 1] = Eb + hb * Tb / d
         if continuity == 'G2':
