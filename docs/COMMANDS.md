@@ -59,7 +59,7 @@
 | まとまり | ボタン | 操作 | モード | 種類 | 出るとき | 説明 | 確認 |
 |---|---|---|---|---|---|---|---|
 |  | Extend Edge | `extend_edge` | オブジェクト | ビュー | いつも | Grow a new patch off an open edge of any visible patch (click it), matching its tangent (G1) or tangent and curvature (G2). Then click a second edge to stretch the extension until it reaches it | |
-|  | Bridge Edges | `bridge_edges` | オブジェクト | ビュー | いつも | Bridge the gap between two separate patch edges, or from a patch edge to a curve, with a smooth blend. Click the two in the viewport | |
+|  | Bridge Edges | `bridge_edges` | オブジェクト | ビュー | いつも | Bridge the gap between two separate patch edges, or from a patch edge to a curve, with a smooth blend. Click the two in the viewport. V before the clicks: then click curves the bridge passes through on the way, in order, and press Enter | |
 |  | Sweep | `sweep` | オブジェクト | ビュー | いつも | Carry the shape of one patch edge (the profile) along another patch edge (the rail). Click the profile edge, then the rail edge. F in the viewport: start from the rail's other end; S: let the profile's other end run straight out of its patch instead of following the rail; R: turn the profile with the rail | |
 |  | Match Edge | `match_edge` | オブジェクト | 即時 | いつも | Make the active patch meet the other selected patch along their closest edges with G0/G1/G2 continuity (the other patch is not changed) | |
 |  | Corner Fill | `corner_fill` | オブジェクト | ビュー | いつも | Fill the notch between two patch edges that meet at a corner. Click the two edges in the viewport | |

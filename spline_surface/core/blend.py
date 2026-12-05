@@ -133,3 +133,100 @@ def blend_curve_net(Pa, orders_a, edge_a, curve_pts, continuity='G2', tension=1.
     if sign_a < 0:
         net = net[:, ::-1]
     return net, (ka, d + 1), err
+
+
+def blend_via_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b, vias,
+                  continuity='G2', tension=1.0, flip=False, min_spans=8):
+    """blend_net passing through section curves (polylines) on the way.
+
+    Across the bridge each column is a clamped degree-5 B-spline whose end
+    rows hold the edges' Taylor rows (G1/G2 as in blend_net) and which passes
+    through every via at a parameter from the chord lengths between the
+    sections' end points; spare freedom goes to the smoothest rows. Everything
+    the columns share (the parameters, the reach) comes from the sections' end
+    points only, so two bridges between the halves of two tube ends, through
+    the halves of the same rings, build the same curve along the side they
+    share. Vias are passed in order; each is turned to follow the previous
+    section. Returns (net, orders, max via fit error).
+    """
+    if continuity not in ('G0', 'G1', 'G2'):
+        raise ValueError("continuity must be G0, G1 or G2")
+    if not vias:
+        net, orders = blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
+                                continuity, tension, flip, reach='corners')
+        return net, orders, 0.0
+    sa, ka, sign_a = _side(np.asarray(Pa, float), orders_a, edge_a)
+    sb, kb, _ = _side(np.asarray(Pb, float), orders_b, edge_b)
+    Ea, Eb = sa[0], sb[0]
+    straight = np.linalg.norm(Ea[0] - Eb[0]) + np.linalg.norm(Ea[-1] - Eb[-1])
+    crossed = np.linalg.norm(Ea[0] - Eb[-1]) + np.linalg.norm(Ea[-1] - Eb[0])
+    if (crossed < straight) != bool(flip):
+        sb = [R[::-1] for R in sb]
+
+    # Along the edges: a structure both edges nest into, refined (still nested)
+    # so the vias can be followed closely.
+    n, k = _structure(len(sa[0]), ka, len(sb[0]), kb, min_points=2)
+    spans = n - k + 1
+    n = spans * max(1, -(-min_spans // spans)) + k - 1
+    (Ea, Ta, Aa) = _refit(sa, len(sa[0]), ka, n, k)
+    (Eb, Tb, Ab) = _refit(sb, len(sb[0]), kb, n, k)
+
+    sections, err, prev = [Ea], 0.0, Ea
+    for pts in vias:
+        C = np.asarray(pts, float)
+        same = np.linalg.norm(C[0] - prev[0]) + np.linalg.norm(C[-1] - prev[-1])
+        cross = np.linalg.norm(C[-1] - prev[0]) + np.linalg.norm(C[0] - prev[-1])
+        if cross < same:
+            C = C[::-1]
+        S, e = _fit_polyline(C, n, k)
+        sections.append(S)
+        err = max(err, e)
+        prev = S
+    sections.append(Eb)
+
+    ends = [0, -1]
+    step = np.array([np.linalg.norm(sections[j + 1][ends] - sections[j][ends], axis=1).mean()
+                     for j in range(len(sections) - 1)])
+    L = step.sum()
+    if L < 1e-9 or step.min() < 1e-9 * L:
+        raise ValueError("two sections of the bridge coincide")
+    v = np.cumsum(step)[:-1] / L
+
+    m = len(vias)
+    d = DEGREE
+    nv, kv = d + 1 + m, d + 1
+    fixed = {0: Ea, nv - 1: Eb}
+    if continuity != 'G0':
+        ha = tension * L / max(np.linalg.norm(Ta[ends], axis=1).mean(), 1e-12)
+        hb = tension * L / max(np.linalg.norm(Tb[ends], axis=1).mean(), 1e-12)
+        D1 = basis_matrix(nv, kv, [0.0, 1.0], 1)
+        # S'(0) = ha Ta and S'(1) = -hb Tb (Tb points from edge B into the bridge)
+        fixed[1] = (ha * Ta - D1[0, 0] * Ea) / D1[0, 1]
+        fixed[nv - 2] = (-hb * Tb - D1[1, nv - 1] * Eb) / D1[1, nv - 2]
+        if continuity == 'G2':
+            D2 = basis_matrix(nv, kv, [0.0, 1.0], 2)
+            fixed[2] = (ha * ha * Aa - D2[0, 0] * Ea - D2[0, 1] * fixed[1]) / D2[0, 2]
+            fixed[nv - 3] = (hb * hb * Ab - D2[1, nv - 1] * Eb
+                             - D2[1, nv - 2] * fixed[nv - 2]) / D2[1, nv - 3]
+    free = [i for i in range(nv) if i not in fixed]
+    fix = sorted(fixed)
+    # minimise the rows' second differences, passing through every via
+    B = basis_matrix(nv, kv, v)
+    Dd = np.diff(np.eye(nv), 2, axis=0)
+    shape = Ea.shape
+    Xf = np.stack([fixed[i].ravel() for i in fix])
+    H = Dd[:, free].T @ Dd[:, free]
+    g = Dd[:, free].T @ (Dd[:, fix] @ Xf)
+    Cm = B[:, free]
+    r = np.stack([S.ravel() for S in sections[1:-1]]) - B[:, fix] @ Xf
+    K = np.block([[H, Cm.T], [Cm, np.zeros((m, m))]])
+    sol = np.linalg.solve(K, np.vstack([-g, r]))
+    rows = [None] * nv
+    for i in fix:
+        rows[i] = fixed[i]
+    for j, i in enumerate(free):
+        rows[i] = sol[j].reshape(shape)
+    net = np.stack(rows, axis=1)
+    if sign_a < 0:
+        net = net[:, ::-1]
+    return net, (k, kv), err

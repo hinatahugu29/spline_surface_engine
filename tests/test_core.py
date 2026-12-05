@@ -341,6 +341,67 @@ def test_blend_tube_halves_share_sides():
     assert gaps['corners'] < 1e-9 and gaps['mean'] > 1e-3
 
 
+def _bend_pipe(R=3.0, r=1.0):
+    """A 90-degree pipe bend (centreline arc of radius R round (R, 0, 0) in
+    the XZ plane): tube halves at both ends and half rings on the way."""
+    def frame(th):
+        c = np.array([R - R * np.cos(th), 0, R * np.sin(th)])
+        t = np.array([np.sin(th), 0, np.cos(th)])
+        return c, t, np.cross([0, 1.0, 0], t), np.array([0, 1.0, 0])
+
+    def ring(th, a0, a1, cnt=40):
+        c, t, nr, b = frame(th)
+        return np.array([c + r * (np.cos(a) * nr + np.sin(a) * b)
+                         for a in np.radians(np.linspace(a0, a1, cnt))])
+
+    def tube(th, a0, a1, back):
+        c, t, nr, b = frame(th)
+        rows = [[c + back * t * h + r * (np.cos(a) * nr + np.sin(a) * b)
+                 for a in np.radians(np.linspace(a0, a1, 7))] for h in np.linspace(-1.5, 0, 4)]
+        return np.array(rows).transpose(1, 0, 2), (4, 4)          # V1 is the open end
+
+    def radius_error(P, o):
+        g = np.linspace(0.05, 0.95, 30)
+        S = nurbs.eval_surface(P, o, np.linspace(0, 1, 30), g).reshape(-1, 3)
+        q = S - [R, 0, 0]
+        return np.abs(np.hypot(np.hypot(q[:, 0], q[:, 2]) - R, S[:, 1]) - r).max()
+    return tube, ring, radius_error
+
+
+def test_blend_via_curves():
+    """v0.93: Bridge Edges through via curves. Two tube ends at a right angle
+    bridged half by half through half rings of the bend: G2 at both tube
+    ends, the bridge passes through the rings, both halves share their sides,
+    and the pipe stays round (bridged directly, its inside corner pinches)."""
+    from core.blend import blend_via_net
+    tube, ring, radius_error = _bend_pipe()
+    err = {}
+    for vias_deg in ((), (45,), (30, 60)):
+        nets = []
+        for a0, a1 in ((0, 180), (180, 360)):
+            A, B = tube(0, a0, a1, 1.0), tube(np.pi / 2, a0, a1, -1.0)
+            vias = [ring(np.radians(t), a0, a1)[::-1 if t == 30 else 1] for t in vias_deg]
+            net, o, fit = blend_via_net(*A, 'V1', *B, 'V1', vias, 'G2', 1.0)
+            assert fit < 1e-3, fit
+            nets.append((net, o))
+            for P in (A, B):
+                sh = find_shared_edge(P[0], net, 1e-6, P[1], o)
+                assert sh is not None
+                m = measure(P[0], net, sh[0], sh[1], sh[2], P[1], o)
+                assert grade(m) == 'G2', (vias_deg, m)
+            g = np.linspace(0, 1, 400)
+            S = nurbs.eval_surface(net, o, g, g).reshape(-1, 3)
+            for C in vias:                     # (one ring is given backwards: turned to follow)
+                d = np.linalg.norm(C[:, None] - S[None], axis=2).min(axis=1)
+                assert d.max() < 0.02, (vias_deg, d.max())
+        sh = find_shared_edge(nets[0][0], nets[1][0], 0.05, nets[0][1], nets[1][1])
+        assert sh is not None and sh[3] < 1e-9, sh
+        err[vias_deg] = radius_error(*nets[0])
+    print("pipe bend radius error: direct %.3f, via 45 %.3f, via 30+60 %.3f"
+          % (err[()], err[(45,)], err[(30, 60)]))
+    assert err[(45,)] < 0.15 and err[(30, 60)] < 0.15 and err[()] > 0.3, err
+
+
 def test_blend_bridge_g2():
     from core.blend import blend_net
     A, B = _poly_patch(0, 1), _poly_patch(2, 1)

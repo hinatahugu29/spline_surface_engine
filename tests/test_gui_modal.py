@@ -395,6 +395,43 @@ def s_kind_curves_check():
           [(b["sources"], b["edges"]) for b in new])
 
 
+# ---- Bridge Edges through a via curve (v0.93): V, two edges, the curve, Enter
+def s_via_setup():
+    from spline_surface.projecting import make_bezier_curve
+    for o in [o for o in bpy.data.objects if META_KEY in o and o.name.startswith("KB_blend")]:
+        bpy.data.objects.remove(o)        # the curve bridge's seam would cover KB's edge
+    S["via"] = make_bezier_curve("KVia", np.array([(40, 3, 0.6), (41, 3, 0.8), (42, 3, 0.6)]),
+                                 bpy.context.collection).name
+    S["nb"] = len(_bridges())
+
+
+def s_via_clicks():
+    ob = bpy.data.objects[S["via"]]
+    S["via_at"] = to_window(ob.matrix_world @ ob.data.splines[0].bezier_points[1].co)
+    win, area, region = view()
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        log("bridge invoke", bpy.ops.spline_surface.bridge_edges('INVOKE_DEFAULT'))
+    send('MOUSEMOVE', 'NOTHING', S["kat"])
+    press('V', S["kat"])                                          # via curves on
+    press('E', S["kat"])                                          # edges only
+    press('LEFTMOUSE', S["kat"])
+    send('MOUSEMOVE', 'NOTHING', S["kbt"])
+    press('LEFTMOUSE', S["kbt"])
+    send('MOUSEMOVE', 'NOTHING', S["via_at"])
+    press('LEFTMOUSE', S["via_at"])
+
+
+def s_via_enter():
+    press('RET', S["via_at"])
+
+
+def s_via_check():
+    new = _bridges()[S["nb"]:]
+    check("Bridge, V: two edges, click the via curve, Enter -> a bridge through it",
+          len(new) == 1 and new[0]["sources"] == ["KA", "KB"] and new[0].get("vias") == [S["via"]],
+          [(b["sources"], b.get("vias")) for b in new])
+
+
 # ---- Loft: click the sections in order
 def s_loft_setup():
     from spline_surface.projecting import make_bezier_curve
@@ -956,6 +993,7 @@ STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust
          s_flange_start, s_flange_click, s_flange_check,
          s_fill_setup, s_fill_start, s_fill_click, s_fill_enter, s_fill_check,
          s_kind_setup, s_kind_edges, s_kind_edges_check, s_kind_curves, s_kind_curves_check,
+         s_via_setup, s_via_clicks, s_via_enter, s_via_check,
          s_loft_setup, s_loft_clicks, s_loft_enter, s_loft_check, s_cp_setup, s_cp_insert, s_cp_insert_check, s_cp_slide, s_cp_slide_check,
          s_cp_dissolve, s_cp_dissolve_check, s_cp_undo_enter, s_cp_undo_check,
          s_es_setup, s_es_slide, s_es_check,

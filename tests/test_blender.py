@@ -525,6 +525,105 @@ def to_mesh_cusped_fill():
         bpy.data.objects.remove(o)
 
 
+def bridge_via_curves():
+    """v0.93: Bridge Edges through via curves. Two pipe ends at a right angle,
+    each split into halves, bridged half by half through half-ring curves:
+    G2 at both pipe ends, the halves share their sides, the recipe keeps the
+    curves, and moving a curve rebuilds both bridges through it."""
+    from spline_surface import live as live_mod
+    from spline_surface.bridge.write_surface import build_surface_data
+    from spline_surface.core.continuity import find_shared_edge, grade, measure
+    from spline_surface.recipe import META_KEY, raw_meta, store_meta
+    ctx = bpy.context
+    settings = ctx.scene.spline_surface
+    R, r, off = 3.0, 1.0, np.array([0, 2100.0, 0])
+
+    def frame(th):
+        t = np.array([np.sin(th), 0, np.cos(th)])
+        return off + [R - R * np.cos(th), 0, R * np.sin(th)], t, np.cross([0, 1.0, 0], t)
+
+    def tube(name, th, a0, a1, back):
+        c, t, nr = frame(th)
+        net = np.array([[c + back * t * h + r * (np.cos(a) * nr + np.sin(a) * np.array([0, 1.0, 0]))
+                         for a in np.radians(np.linspace(a0, a1, 7))]
+                        for h in np.linspace(-1.5, 0, 4)]).transpose(1, 0, 2)
+        cu = build_surface_data(name, net, settings.resolution, (4, 4))
+        ob = bpy.data.objects.new(name, cu)
+        ctx.collection.objects.link(ob)
+        store_meta(ob, raw_meta(net, world_net(ob)[1]))
+        return ob
+
+    def ring(name, th, a0, a1):
+        c, t, nr = frame(th)
+        cu = bpy.data.curves.new(name, 'CURVE')
+        cu.dimensions = '3D'
+        sp = cu.splines.new('POLY')
+        ang = np.radians(np.linspace(a0, a1, 33))
+        sp.points.add(len(ang) - 1)
+        for p, a in zip(sp.points, ang):
+            p.co = (*(c + r * (np.cos(a) * nr + np.sin(a) * np.array([0, 1.0, 0]))), 1.0)
+        ob = bpy.data.objects.new(name, cu)
+        ctx.collection.objects.link(ob)
+        return ob
+
+    bridges, curves = [], []
+    for i, (a0, a1) in enumerate(((0, 180), (180, 360))):
+        A = tube("ViaTubeA%d" % i, 0, a0, a1, 1.0)
+        B = tube("ViaTubeB%d" % i, np.pi / 2, a0, a1, -1.0)
+        C = ring("ViaRing%d" % i, np.radians(45), a0, a1)
+        curves.append(C)
+        assert bpy.ops.spline_surface.bridge_edges(
+            source_a=A.name, edge_a='V1', source_b=B.name, edge_b='V1', continuity='G2',
+            vias=C.name) == {'FINISHED'}
+        br = ctx.active_object
+        meta = json.loads(br[META_KEY])
+        assert meta["vias"] == [C.name], meta
+        assert live_mod.dependency_graph()[C.name] >= {br.name}
+        nb, ob_ = world_net(br)
+        for src in (A, B):
+            ns, os_ = world_net(src)
+            sh = find_shared_edge(ns, nb, 1e-4, os_, ob_)
+            m = measure(ns, nb, sh[0], sh[1], sh[2], os_, ob_)
+            assert grade(m) == 'G2', (src.name, m)
+        bridges.append(br)
+
+    def side_gap():
+        (P, p), (Q, q) = world_net(bridges[0]), world_net(bridges[1])
+        sh = find_shared_edge(P, Q, 0.05, p, q)
+        assert sh is not None
+        return sh[3]
+
+    def through(br, C):
+        P, o = world_net(br)
+        g = np.linspace(0, 1, 300)
+        S = nurbs_eval(P, o, g)
+        pts = np.array([C.matrix_world @ p.co.xyz for p in C.data.splines[0].points])
+        return np.linalg.norm(pts[:, None] - S[None], axis=2).min(axis=1).max()
+
+    assert side_gap() < 1e-5, side_gap()
+    assert max(through(b, c) for b, c in zip(bridges, curves)) < 0.02
+    before = [world_net(b)[0].copy() for b in bridges]
+    for C in curves:                                   # pull the bend's middle outwards
+        C.location = (-0.3, 0, 0.3)
+    ctx.view_layer.update()
+    res = live_mod.update_chain([c.name for c in curves], ctx)
+    assert all(b.name in res["ok"] for b in bridges), res
+    moved = max(np.abs(world_net(b)[0] - n0).max() for b, n0 in zip(bridges, before))
+    assert moved > 0.1, moved
+    assert side_gap() < 1e-5 and max(through(b, c) for b, c in zip(bridges, curves)) < 0.02
+    assert bpy.ops.spline_surface.regenerate() == {'FINISHED'}
+    # a via that is not a curve is refused
+    try:
+        refused = bpy.ops.spline_surface.bridge_edges(
+            source_a="ViaTubeA0", edge_a='V1', source_b="ViaTubeB0", edge_b='V1',
+            vias="ViaTubeA1") == {'CANCELLED'}
+    except RuntimeError:                               # the error report raises headless
+        refused = True
+    assert refused
+    print("bridge through via curves: side gap %.2g, moved %.3g after the curves moved"
+          % (side_gap(), moved))
+
+
 def deferred_rebuilds():
     """Live Update's depsgraph handler only moves control points: a patch whose
     point count changes is rebuilt later by run_deferred() (a datablock made in
@@ -3071,6 +3170,7 @@ def run():
     refine_keeps_following()
     fillet_twice_radius()
     to_mesh_cusped_fill()
+    bridge_via_curves()
     even_gap_follows()
     split_keeps_links()
     deferred_rebuilds()

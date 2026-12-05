@@ -21,6 +21,7 @@ def _inputs(meta):
     """Names of the objects a recipe reads."""
     names = list(meta.get("sources", []))
     names += [m["ref"] for m in meta.get("matches", [])]
+    names += list(meta.get("vias", []))
     if meta.get("gap", {}).get("ref"):
         names.append(meta["gap"]["ref"])
     if meta.get("target", {}).get("source"):

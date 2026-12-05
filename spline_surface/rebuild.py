@@ -12,7 +12,7 @@ import numpy as np
 from .bridge.read_curves import read_polyline
 from .core.bezier import fit_curve
 from .core.coons import close_loop, coons_net, loop_to_sides, orient_loop, snap_corners
-from .core.blend import blend_curve_net, blend_net
+from .core.blend import blend_curve_net, blend_net, blend_via_net
 from .core.corner import corner_net
 from .core.fill import fill_patches, side_from_curve, side_from_patch
 from .core.fillet import fillet_net, multi_fillet
@@ -148,7 +148,8 @@ def compute_fill(meta, settings):
 
 def compute_blend(sources, meta, settings):
     """Returns (net, orders, curve_fit_error). curve_fit_error is None unless
-    the second side is a curve (meta["edges"][1] == 'CURVE')."""
+    the second side is a curve (meta["edges"][1] == 'CURVE') or the bridge
+    passes through via curves (meta["vias"])."""
     Pa, oa = world_net(sources[0])
     if meta["edges"][1] == 'CURVE':
         pts = read_polyline(sources[1], bpy.context.evaluated_depsgraph_get(), 96)
@@ -157,6 +158,15 @@ def compute_blend(sources, meta, settings):
             meta.get("flip", False), meta.get("curve_tangent", 'SMOOTH'))
         return net, orders, err
     Pb, ob = world_net(sources[1])
+    if meta.get("vias"):
+        # v0.93: through section curves on the way (their fit error is returned)
+        dg = bpy.context.evaluated_depsgraph_get()
+        missing = [n for n in meta["vias"] if n not in bpy.data.objects]
+        if missing:
+            raise ValueError("Via curves missing: %s" % ", ".join(missing))
+        vias = [read_polyline(bpy.data.objects[n], dg, 96) for n in meta["vias"]]
+        return blend_via_net(Pa, oa, meta["edges"][0], Pb, ob, meta["edges"][1], vias,
+                             meta["continuity"], meta.get("tension", 1.0), meta.get("flip", False))
     net, orders = blend_net(Pa, oa, meta["edges"][0], Pb, ob, meta["edges"][1],
                             meta["continuity"], meta.get("tension", 1.0), meta.get("flip", False),
                             meta.get("reach", 'mean'))
