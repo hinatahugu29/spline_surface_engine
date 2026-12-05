@@ -129,7 +129,7 @@ title: User guide
   <li>No trimming (cutting holes into a patch). Build openings from separate patches.</li>
   <li>No IGES / STEP export. The output is Blender NURBS surfaces and meshes.</li>
   <li>Fill Hole and corner patches are G1 (not G2) near their corners and centre. The exception is a Quad Cap on a smooth outline (a tube end): G2 all round.</li>
-  <li>Where a hole's sides meet tangent (a cusp, as between the blends in the crotch of three tubes), Fill Hole keeps the fill from folding over, but a few degrees of kink stay right next to the cusp.</li>
+  <li>Where a hole's sides meet tangent (a cusp, as between the blends in the crotch of three tubes), Fill Hole keeps the fill from folding over, but a few degrees of kink stay right next to the cusp. To Mesh makes thin faces at the tip and may leave one tiny hole there (fill it with F).</li>
   <li>Move Crossing, Fair Curves, Curve Points and Split work on Bezier curves only.</li>
   <li>Supported patches: NURBS surface, Endpoint on, Cyclic off, all weights 1. Everything the add-on makes meets this.</li>
 </ul>
