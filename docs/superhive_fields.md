@@ -16,8 +16,8 @@ spline-surface
 ```
 5.00
 ```
-アーリーバード価格。最初の 50 本が売れたら手で通常価格に上げる（自動で切り替わる仕組みはない前提）。
-通常価格に上げるときは、superhive_page.html の「early bird」の箱も消す。
+通常価格（金額は未定：決めたらここを書き換える）。2026-12 に 100 本を超えたので、アーリーバード（最初の 50 本 $5）は終了。
+superhive_page.html の「early bird」の箱は削除済み。
 
 **Include SUPPORT Period**
 （任意）
@@ -61,8 +61,8 @@ nurbs, surface modeling, hard surface, car modeling, automotive, class a surface
    It is marked as hand-edited, and Live Update never overwrites it. Press Regenerate when you want the recipe's shape back.
 6. **Is it only for cars?**
    No. Anything with smooth, reflective surfaces works: product design, appliances, helmets, boat hulls. It is not meant for sculpting or organic characters.
-7. **The early-bird price: do I get updates?**
-   Yes. Everyone who buys gets the later updates at no extra cost.
+7. **Do I get updates?**
+   Yes. Everyone who buys gets the later updates at no extra cost, whatever price they paid.
 8. **I found a bug. What should I send?**
    Press Copy Bug Report in the Help panel and paste the text into a GitHub issue (link in the documentation). A small .blend that shows the problem helps a lot.
 9. **Is the source code open?**
