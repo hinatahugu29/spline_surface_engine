@@ -10,13 +10,17 @@ from .recipe import (iso_lines, store_meta, surface_edges, world_net)
 from .rebuild import compute_fill
 
 
+LAYOUTS = ['AUTO', 'GRID', 'RADIAL', 'QUAD']
+LAYOUT_TEXT = {'AUTO': "Auto", 'GRID': "Grid", 'RADIAL': "Radial", 'QUAD': "Quad Cap"}
+
+
 class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
     bl_idname = "spline_surface.fill_hole"
     bl_label = "Fill Hole"
     bl_description = ("Fill a hole bounded by patch edges (and curves). Click the edges "
                       "around it, then Enter. Four sides give one patch, other counts "
                       "one patch per side around a centre, a smooth outline (a tube end) five patches (more where "
-                      "straight runs meet arcs)")
+                      "straight runs meet arcs). L: layout (Auto, Grid, Radial, Quad Cap)")
     bl_options = {'REGISTER', 'UNDO'}
 
     picks: bpy.props.StringProperty(
@@ -64,8 +68,8 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
     def _header(self, context):
         context.area.header_text_set(
             "Fill Hole: click the edges around the hole (%d picked)   Enter: fill   C: %s   "
-            "Wheel: tension %.2f%s   Esc/RMB: cancel"
-            % (len(self._chosen), self.continuity, self.tension,
+            "L: layout %s   Wheel: tension %.2f%s   Esc/RMB: cancel"
+            % (len(self._chosen), self.continuity, LAYOUT_TEXT[self.layout], self.tension,
                "   E: %s" % pick.KIND_TEXT[self._kind] if pick.has_both(self._edges) else ""))
 
     def _rehover(self, context):
@@ -117,6 +121,12 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
             self.tension = min(3.0, max(0.05, self.tension * f))
             self._header(context)
             self._update_preview(context)
+        elif event.type == 'L' and event.value == 'PRESS':
+            # v0.94.3: the layout is remembered from the last run (or the panel); a
+            # Quad Cap left on made the next, ordinary hole impossible to fill here
+            self.layout = LAYOUTS[(LAYOUTS.index(self.layout) + 1) % len(LAYOUTS)]
+            self._header(context)
+            self._update_preview(context)
         elif event.type == 'C' and event.value == 'PRESS':
             order = ['G0', 'G1', 'G2']
             self.continuity = order[(order.index(self.continuity) + 1) % 3]
@@ -136,6 +146,13 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                 self.report({'WARNING'}, "Pick at least two edges")
                 return {'RUNNING_MODAL'}
             self._set_picks(self._chosen)
+            try:
+                compute_fill(self._meta(), context.scene.spline_surface)
+            except (ValueError, KeyError) as e:
+                # stay in the tool: L (layout), C or the picks may fix it
+                self.report({'WARNING'}, "%s   (layout %s: L to change)"
+                            % (e, LAYOUT_TEXT[self.layout]))
+                return {'RUNNING_MODAL'}
             self._finish(context)
             return self.execute(context)
         elif self._common_modal(context, event):

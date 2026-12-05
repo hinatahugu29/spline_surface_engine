@@ -293,9 +293,11 @@ def s_fill_start():
     rim = {"L": 'U1', "R": 'U0', "B": 'V1', "T": 'V0'}
     S["rim_at"] = [to_window(edge_polyline(*world_net(bpy.data.objects[n]), e, 9)[4])
                    for n, e in rim.items()]
+    # v0.94.3: Quad Cap left on from another hole (Blender remembers the last
+    # run's settings); a four-sided square hole can't take it
     win, area, region = view()
     with bpy.context.temp_override(window=win, area=area, region=region):
-        log("fill hole invoke", bpy.ops.spline_surface.fill_hole('INVOKE_DEFAULT'))
+        log("fill hole invoke", bpy.ops.spline_surface.fill_hole('INVOKE_DEFAULT', layout='QUAD'))
     S["fill_clicks"] = list(S["rim_at"])
 
 
@@ -311,12 +313,27 @@ def s_fill_enter():
     press('RET', S["rim_at"][0])
 
 
+def _fills():
+    return [json.loads(o[META_KEY]) for o in bpy.data.objects if META_KEY in o
+            and json.loads(o[META_KEY]).get("method") == "fill"]
+
+
+def s_fill_quad_check():
+    # (that the tool stayed open shows next: L and Enter there still fill the hole)
+    check("Fill Hole with Quad Cap remembered: Enter on a square hole fills nothing yet",
+          not _fills(), [f.get("layout") for f in _fills()])
+
+
+def s_fill_layout():
+    press('L', S["rim_at"][0])          # Quad Cap -> Auto
+
+
 def s_fill_check():
-    fills = [json.loads(o[META_KEY]) for o in bpy.data.objects if META_KEY in o
-             and json.loads(o[META_KEY]).get("method") == "fill"]
-    check("Fill Hole: click the four rim edges, Enter -> one patch fills the hole",
-          len(fills) == 1 and sorted(fills[0]["sources"]) == ["B", "L", "R", "T"],
-          [f.get("sources") for f in fills])
+    fills = _fills()
+    check("Fill Hole: click the four rim edges, Enter (L: back to Auto) -> one patch fills the hole",
+          len(fills) == 1 and sorted(fills[0]["sources"]) == ["B", "L", "R", "T"]
+          and fills[0]["layout"] == 'AUTO',
+          [(f.get("sources"), f.get("layout")) for f in fills])
 
 
 # ---- E: edges / curves. A curve duplicated from an edge lies right on it.
@@ -1020,7 +1037,8 @@ STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust
          s_dup_start, s_dup_shift_clicks, s_dup_shift_check, s_dup_enter, s_dup_check,
          s_dup_d_start, s_dup_click, s_dup_d_check,
          s_flange_start, s_flange_click, s_flange_check,
-         s_fill_setup, s_fill_start, s_fill_click, s_fill_enter, s_fill_check,
+         s_fill_setup, s_fill_start, s_fill_click, s_fill_enter, s_fill_quad_check,
+         s_fill_layout, s_fill_enter, s_fill_check,
          s_kind_setup, s_kind_edges, s_kind_edges_check, s_kind_curves, s_kind_curves_check,
          s_via_setup, s_via_clicks, s_via_enter, s_via_check,
          s_ins_setup, s_ins_click, s_ins_check,

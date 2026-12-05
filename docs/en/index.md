@@ -99,7 +99,7 @@ title: User guide
   <tr><td>Bridge Edges</td><td>F</td><td>Flip which ends are paired</td></tr>
   <tr><td></td><td>V</td><td>Via curves on or off: then click the start edge, the curves in order, and the end edge</td></tr>
   <tr><td>Sweep</td><td>F / R / S / T</td><td>Start from the other end / rotate with the rail / straight end / where the straight end stops</td></tr>
-  <tr><td>Fill Hole</td><td>Enter</td><td>Fill with the picked edges</td></tr>
+  <tr><td>Fill Hole</td><td>Enter / L</td><td>Fill with the picked edges / layout: Auto, Grid, Radial, Quad Cap (the last one used stays: L back to Auto if a hole won&rsquo;t fill)</td></tr>
   <tr><td>Loft</td><td>Click / Backspace / Enter</td><td>Pick in order / drop the last / build</td></tr>
   <tr><td>Fillet</td><td>Enter / V / Backspace</td><td>Go to radius / corner patches on or off / back to picking</td></tr>
   <tr><td>Soft Pull</td><td>L / D / T / F</td><td>Point, line or control point / line direction / taper / falloff shape</td></tr>
