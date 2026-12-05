@@ -395,7 +395,7 @@ def s_kind_curves_check():
           [(b["sources"], b["edges"]) for b in new])
 
 
-# ---- Bridge Edges through a via curve (v0.93): V, two edges, the curve, Enter
+# ---- Bridge Edges through a via curve (v0.93.1): V, start edge, the curve, end edge
 def s_via_setup():
     from spline_surface.projecting import make_bezier_curve
     for o in [o for o in bpy.data.objects if META_KEY in o and o.name.startswith("KB_blend")]:
@@ -412,23 +412,25 @@ def s_via_clicks():
     with bpy.context.temp_override(window=win, area=area, region=region):
         log("bridge invoke", bpy.ops.spline_surface.bridge_edges('INVOKE_DEFAULT'))
     send('MOUSEMOVE', 'NOTHING', S["kat"])
-    press('V', S["kat"])                                          # via curves on
-    press('E', S["kat"])                                          # edges only
+    press('V', S["kat"])                    # via curves on (the start is an edge by itself)
     press('LEFTMOUSE', S["kat"])
-    send('MOUSEMOVE', 'NOTHING', S["kbt"])
-    press('LEFTMOUSE', S["kbt"])
     send('MOUSEMOVE', 'NOTHING', S["via_at"])
-    press('LEFTMOUSE', S["via_at"])
+    press('LEFTMOUSE', S["via_at"])                               # a via
+    press('BACK_SPACE', S["via_at"])                              # dropped again
+    press('RET', S["via_at"])                                     # no end yet: nothing made
+    press('LEFTMOUSE', S["via_at"])                               # picked again
 
 
 def s_via_enter():
-    press('RET', S["via_at"])
+    S["nb_mid"] = len(_bridges())
+    send('MOUSEMOVE', 'NOTHING', S["kbt"])
+    press('LEFTMOUSE', S["kbt"])                                  # the end edge finishes
 
 
 def s_via_check():
     new = _bridges()[S["nb"]:]
-    check("Bridge, V: two edges, click the via curve, Enter -> a bridge through it",
-          len(new) == 1 and new[0]["sources"] == ["KA", "KB"] and new[0].get("vias") == [S["via"]],
+    check("Bridge, V: start edge, via curve (Backspace, Enter, again), end edge -> through it",
+          S["nb_mid"] == S["nb"] and len(new) == 1 and new[0]["sources"] == ["KA", "KB"] and new[0].get("vias") == [S["via"]],
           [(b["sources"], b.get("vias")) for b in new])
 
 

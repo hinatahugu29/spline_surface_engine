@@ -71,7 +71,7 @@ Extend Edge・Corner Fill・Bridge Edges・Fill Hole・Split Patch・Duplicate E
 | D / S | Split Patch・Duplicate Edge as Curve：切る向き／区間の境目への吸着 |
 | Shift+クリック | Duplicate Edge as Curve：選び足す（Enter でまとめて作る） |
 | E | Bridge Edges・Fill Hole・Sweep の Target：候補を 辺とカーブ → 辺だけ → カーブだけ と切り替え |
-| V | Bridge Edges：2本の辺のあとに、途中で通す中継カーブを選ぶ（通す順にクリック → Enter） |
+| V | Bridge Edges：中継カーブのオン／オフ。始まりの辺 → 中継カーブ（通す順）→ 終わりの辺 とクリック（終わりの辺で完成） |
 | Enter / Space | Fill Hole：選んだ辺で埋める。Loft：クリックした順に通して作る |
 | Backspace | Loft：最後に選んだカーブを外す |
 | 中ボタン | 視点の回転（モード中も使える） |

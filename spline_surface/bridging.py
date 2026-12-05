@@ -222,8 +222,8 @@ class SS_OT_bridge_edges(_EdgePairPicker, bpy.types.Operator):
     bl_label = "Bridge Edges"
     bl_description = ("Bridge the gap between two separate patch edges, or from a patch edge "
                       "to a curve, with a smooth blend. Click the two in the viewport. "
-                      "V before the clicks: then click curves the bridge passes through on "
-                      "the way, in order, and press Enter")
+                      "V: via curves. Click the start edge, the curves the bridge passes "
+                      "through on the way in order, then the end edge")
     bl_options = {'REGISTER', 'UNDO'}
 
     source_a: bpy.props.StringProperty(name="Patch A")
@@ -258,20 +258,26 @@ class SS_OT_bridge_edges(_EdgePairPicker, bpy.types.Operator):
     _method, _suffix, _title = "blend", "_blend", "Bridge Edges (F: flip)"
     _allow_same_patch = True
     _via_wanted = False
-    _via_stage = False
 
     def _via_names(self):
         return [n.strip() for n in self.vias.split(",") if n.strip()]
+
+    def _via_picking(self):
+        """V on and the start edge picked: a curve is a via, an edge ends the bridge."""
+        return self._via_wanted and self._first is not None and self._first[1] != 'CURVE'
 
     def _compute(self, sources, meta, settings):
         net, orders, self._curve_error = compute_blend(sources, meta, settings)
         return net, orders
 
     def _header(self, context):
-        if self._via_stage:
+        if self._via_picking():
             context.area.header_text_set(
-                "Bridge Edges: click the via curves in order (click again to drop one), "
-                "%d picked   Enter/Space: done   Esc/RMB: cancel" % len(self._via_names()))
+                "Bridge Edges: click the via curves in order (%d picked; click again or "
+                "Backspace to drop), then the end edge   F: flip   C: %s   Wheel: tension %.2f"
+                "   V: via curves on%s   Esc/RMB: cancel"
+                % (len(self._via_names()), self.continuity, self.tension,
+                   super()._kind_hint()))
             return
         super()._header(context)
 
@@ -280,63 +286,32 @@ class SS_OT_bridge_edges(_EdgePairPicker, bpy.types.Operator):
 
     def invoke(self, context, event):
         self.vias = ""                 # Blender remembers the last run's properties: pick afresh
-        self._via_wanted = self._via_stage = False
+        self._via_wanted = False
         return super().invoke(context, event)
 
-    def _more_picks(self, context):
-        if not self._via_wanted or self.edge_b == 'CURVE':
-            return False
-        self._via_stage = True
-        self._pair_edges = self._edges
-        self._edges = pick.curve_lines(context)
-        self._first, self._hover = None, None
-        self._kind = 'ALL'
-        self._header(context)
-        self._update_preview(context)
-        return True
-
     def _label(self):
-        if self._via_stage and self._hover:
+        if self._via_picking() and self._hover and self._hover[1] == 'CURVE':
             names = self._via_names()
-            tag = (" (%d)" % (names.index(self._hover[0]) + 1)) if self._hover[0] in names else ""
-            return self._hover[0] + tag, self._edges[self._hover][len(self._edges[self._hover]) // 2]
+            if self._hover[0] in names:
+                pts = self._edges[self._hover]
+                return ("%s  via %d" % (self._hover[0], names.index(self._hover[0]) + 1),
+                        pts[len(pts) // 2])
         return super()._label()
 
     def _draw_lines(self):
-        if not self._via_stage:
-            return super()._draw_lines()
+        lines = super()._draw_lines()
         names = self._via_names()
-        lines = []
-        for key, pts in self._edges.items():
-            if key == self._hover:
-                lines.append((pts, pick.COLOR_HOVER, 4.0))
-            elif key[0] in names:
-                lines.append((pts, pick.COLOR_SELECTED, 4.0))
-            else:
-                lines.append((pts, pick.COLOR_EDGE, 2.0))
-        lines += [(pts, pick.COLOR_PREVIEW, 1.0) for pts in self._preview]
+        if self._via_picking() and names:
+            lines += [(pts, pick.COLOR_SELECTED, 4.0) for key, pts in self._edges.items()
+                      if key[1] == 'CURVE' and key[0] in names and key != self._hover]
         return lines
 
-    def _rehover(self, context):
-        if not self._via_stage:
-            return super()._rehover(context)
-        hover = pick.nearest_polyline(context, self._edges, self._mouse)
-        if hover != self._hover:
-            self._hover = hover
-        context.area.tag_redraw()
-
     def _update_preview(self, context):
-        if not self._via_stage:
-            return super()._update_preview(context)
-        self._preview = []
-        try:
-            net, orders = self._compute(
-                [bpy.data.objects[self.source_a], bpy.data.objects[self.source_b]],
-                self._meta(), context.scene.spline_surface)
-            self._preview = iso_lines(net, orders)
-        except Exception:
-            pass
-        context.area.tag_redraw()
+        if self._via_picking() and self._hover and self._hover[1] == 'CURVE':
+            self._preview = []          # a curve here is a via: no end yet to preview
+            context.area.tag_redraw()
+            return
+        super()._update_preview(context)
 
     def _candidates(self, context):
         lines = surface_edges(context)
@@ -344,8 +319,11 @@ class SS_OT_bridge_edges(_EdgePairPicker, bpy.types.Operator):
         return lines
 
     def _forced_kind(self):
-        # one side of a bridge is always a patch edge: after a curve, only edges
-        return 'EDGES' if self._first and self._first[1] == 'CURVE' else None
+        # one side of a bridge is always a patch edge: after a curve, only edges;
+        # with via curves on, the bridge starts from an edge
+        if self._first and self._first[1] == 'CURVE':
+            return 'EDGES'
+        return 'EDGES' if self._via_wanted and self._first is None else None
 
     def _set_pair(self, a, b):
         if a[1] == 'CURVE':  # the patch always comes first
@@ -383,44 +361,45 @@ class SS_OT_bridge_edges(_EdgePairPicker, bpy.types.Operator):
         return result
 
     def modal(self, context, event):
-        if self._via_stage:
-            return self._via_modal(context, event)
         if event.type == 'V' and event.value == 'PRESS':
+            if self._first is not None and self._first[1] == 'CURVE':
+                self.report({'WARNING'}, "Via curves start from a patch edge")
+                return {'RUNNING_MODAL'}
             self._via_wanted = not self._via_wanted
+            if not self._via_wanted:
+                self.vias = ""
             self._header(context)
+            self._rehover(context)
             return {'RUNNING_MODAL'}
         if event.type == 'F' and event.value == 'PRESS':
             self.flip = not self.flip
             self._update_preview(context)
             return {'RUNNING_MODAL'}
-        return super().modal(context, event)
-
-    def _via_modal(self, context, event):
-        if event.type in {'MOUSEMOVE', 'LEFTMOUSE'}:
-            self._mouse = (event.mouse_region_x, event.mouse_region_y)
-        if event.type == 'MOUSEMOVE':
-            self._rehover(context)
-        elif event.type == 'LEFTMOUSE' and event.value == 'PRESS':
-            hit = pick.nearest_polyline(context, self._edges, self._mouse)
-            if hit is None:
+        if self._via_picking():
+            if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
+                hit = self._hover
+                if hit is not None and hit[1] == 'CURVE':
+                    names = self._via_names()
+                    if hit[0] in names:
+                        names.remove(hit[0])
+                    else:
+                        names.append(hit[0])
+                    self.vias = ", ".join(names)
+                    self._header(context)
+                    context.area.tag_redraw()
+                    return {'RUNNING_MODAL'}
+                if hit is not None and hit == self._first:
+                    self.vias = ""             # the start edge unpicked: start over
+                # any other edge: the base class ends the bridge there
+            elif event.type == 'BACK_SPACE' and event.value == 'PRESS':
+                self.vias = ", ".join(self._via_names()[:-1])
+                self._header(context)
+                context.area.tag_redraw()
                 return {'RUNNING_MODAL'}
-            names = self._via_names()
-            if hit[0] in names:
-                names.remove(hit[0])
-            else:
-                names.append(hit[0])
-            self.vias = ", ".join(names)
-            self._header(context)
-            self._update_preview(context)
-        elif event.type in {'RET', 'NUMPAD_ENTER', 'SPACE'} and event.value == 'PRESS':
-            self._finish(context)
-            return self.execute(context)
-        elif event.type == 'F' and event.value == 'PRESS':
-            self.flip = not self.flip
-            self._update_preview(context)
-        elif self._common_modal(context, event):
-            return self._common_result
-        return {'RUNNING_MODAL'}
+            elif event.type in {'RET', 'NUMPAD_ENTER', 'SPACE'} and event.value == 'PRESS':
+                self.report({'INFO'}, "Click the patch edge where the bridge ends")
+                return {'RUNNING_MODAL'}
+        return super().modal(context, event)
 
 
 class SS_OT_sweep(_EdgePairPicker, bpy.types.Operator):
