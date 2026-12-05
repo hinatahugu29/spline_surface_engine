@@ -624,6 +624,101 @@ def bridge_via_curves():
           % (side_gap(), moved))
 
 
+def insert_via_curve():
+    """v0.94: Insert Via Curve on the two halves of a pipe bridge. The click
+    on one half puts a curve on both at the same place; the bridges keep their
+    shape exactly; moving, scaling and editing the curves reshapes both, still
+    G2 at the tubes and closed between the halves."""
+    from spline_surface import live as live_mod
+    from spline_surface.bridge.write_surface import build_surface_data
+    from spline_surface.core.continuity import find_shared_edge, grade, measure
+    from spline_surface.recipe import META_KEY, raw_meta, store_meta
+    ctx = bpy.context
+    settings = ctx.scene.spline_surface
+    R, r, off = 3.0, 1.0, np.array([0, 2200.0, 0])
+
+    def tube(name, th, a0, a1, back):
+        t = np.array([np.sin(th), 0, np.cos(th)])
+        c, nr = off + [R - R * np.cos(th), 0, R * np.sin(th)], np.cross([0, 1.0, 0], t)
+        net = np.array([[c + back * t * h + r * (np.cos(a) * nr + np.sin(a) * np.array([0, 1.0, 0]))
+                         for a in np.radians(np.linspace(a0, a1, 7))]
+                        for h in np.linspace(-1.5, 0, 4)]).transpose(1, 0, 2)
+        cu = build_surface_data(name, net, settings.resolution, (4, 4))
+        ob = bpy.data.objects.new(name, cu)
+        ctx.collection.objects.link(ob)
+        store_meta(ob, raw_meta(net, world_net(ob)[1]))
+        return ob
+
+    tubes, bridges = [], []
+    for i, (a0, a1) in enumerate(((0, 180), (180, 360))):
+        A = tube("InsTubeA%d" % i, 0, a0, a1, 1.0)
+        B = tube("InsTubeB%d" % i, np.pi / 2, a0, a1, -1.0)
+        assert bpy.ops.spline_surface.bridge_edges(
+            source_a=A.name, edge_a='V1', source_b=B.name, edge_b='V1', continuity='G2',
+            flip=False) == {'FINISHED'}
+        tubes.append((A, B))
+        bridges.append(ctx.active_object)
+    g = np.linspace(0, 1, 40)
+    before = [nurbs_eval(*world_net(b), g) for b in bridges]
+    assert bpy.ops.spline_surface.insert_via_curve(source=bridges[0].name, t=0.5) == {'FINISHED'}
+    curves = list(ctx.selected_objects)
+    assert len(curves) == 2 and all(c.type == 'CURVE' for c in curves), curves
+    for b, s0 in zip(bridges, before):
+        meta = json.loads(b[META_KEY])
+        assert len(meta["vias"]) == 1 and abs(meta["via_at"][0] - 0.5) < 1e-9, meta
+        # nothing moved (but Blender's single floats, 2200 from the origin: ~2e-4)
+        assert np.abs(nurbs_eval(*world_net(b), g) - s0).max() < 3e-4
+    # the same place again: refused (one curve per place)
+    try:
+        again = bpy.ops.spline_surface.insert_via_curve(source=bridges[0].name, t=0.5)
+    except RuntimeError:
+        again = {'CANCELLED'}
+    assert again == {'CANCELLED'}
+
+    def check(tag):
+        (P, p), (Q, q) = world_net(bridges[0]), world_net(bridges[1])
+        sh = find_shared_edge(P, Q, 0.05, p, q)
+        assert sh is not None and sh[3] < 1e-5, (tag, sh)
+        for b, (A, B) in zip(bridges, tubes):
+            nb, ob_ = world_net(b)
+            for src in (A, B):
+                ns, os_ = world_net(src)
+                s2 = find_shared_edge(ns, nb, 1e-4, os_, ob_)
+                m = measure(ns, nb, s2[0], s2[1], s2[2], os_, ob_)
+                assert grade(m) == 'G2', (tag, m)
+            meta = json.loads(b[META_KEY])
+            via = bpy.data.objects[meta["vias"][0]]
+            sp = via.data.splines[0]
+            from spline_surface.core.nurbs import eval_curve, eval_surface
+            pts = np.array([via.matrix_world @ pt.co.xyz for pt in sp.points])
+            C = eval_curve(pts, sp.order_u, g)              # the curve is the bridge's own
+            S = eval_surface(nb, ob_, g, [meta["via_at"][0]])[:, 0]   # iso-line there
+            d = min(np.abs(C - S).max(), np.abs(C[::-1] - S).max())
+            assert d < 3e-4, (tag, d)
+        return sh[3]
+
+    for c in curves:                          # out towards the outside of the bend, a bit larger
+        c.location.x -= 0.4
+        c.location.z += 0.4
+        c.scale = (1.15, 1.15, 1.15)
+    ctx.view_layer.update()
+    res = live_mod.update_chain([c.name for c in curves], ctx)
+    assert all(b.name in res["ok"] for b in bridges), res
+    moved = max(np.abs(nurbs_eval(*world_net(b), g) - s0).max() for b, s0 in zip(bridges, before))
+    assert moved > 0.2, moved
+    gap = check("moved")
+    for c in curves:                          # a control point edited (both ends kept: the
+        c.data.splines[0].points[2].co.x += 0.2   # halves still meet)
+    ctx.view_layer.update()
+    res = live_mod.update_chain([c.name for c in curves], ctx)
+    assert all(b.name in res["ok"] for b in bridges), res
+    check("edited")
+    select(bridges)                           # (the new curves were left selected)
+    assert bpy.ops.spline_surface.regenerate() == {'FINISHED'}
+    check("regenerated")
+    print("insert via curve: kept the shape, then moved %.3g, side gap %.2g" % (moved, gap))
+
+
 def deferred_rebuilds():
     """Live Update's depsgraph handler only moves control points: a patch whose
     point count changes is rebuilt later by run_deferred() (a datablock made in
@@ -3171,6 +3266,7 @@ def run():
     fillet_twice_radius()
     to_mesh_cusped_fill()
     bridge_via_curves()
+    insert_via_curve()
     even_gap_follows()
     split_keeps_links()
     deferred_rebuilds()

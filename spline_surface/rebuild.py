@@ -12,7 +12,7 @@ import numpy as np
 from .bridge.read_curves import read_polyline
 from .core.bezier import fit_curve
 from .core.coons import close_loop, coons_net, loop_to_sides, orient_loop, snap_corners
-from .core.blend import blend_curve_net, blend_net, blend_via_net
+from .core.blend import blend_curve_net, blend_insert_net, blend_net, blend_via_net
 from .core.corner import corner_net
 from .core.fill import fill_patches, side_from_curve, side_from_patch
 from .core.fillet import fillet_net, multi_fillet
@@ -146,6 +146,22 @@ def compute_fill(meta, settings):
                         layout=meta.get("layout", 'AUTO'))
 
 
+def via_points(ob, depsgraph):
+    """An inserted via curve for blend_insert_net: its world polyline, plus its
+    control points and order while it is a single unweighted NURBS spline with
+    Endpoint on (as Insert Via Curve makes it: then its points are read as
+    they are, in the bridge's own structure)."""
+    via = {"poly": read_polyline(ob, depsgraph, 96)}
+    splines = ob.data.splines
+    if len(splines) == 1:
+        sp = splines[0]
+        if sp.type == 'NURBS' and sp.use_endpoint_u and not sp.use_cyclic_u                 and all(abs(p.co[3] - 1.0) < 1e-9 for p in sp.points):
+            M = np.array(ob.matrix_world)
+            P = np.array([p.co[:3] for p in sp.points])
+            via["ctrl"], via["order"] = P @ M[:3, :3].T + M[:3, 3], sp.order_u
+    return via
+
+
 def compute_blend(sources, meta, settings):
     """Returns (net, orders, curve_fit_error). curve_fit_error is None unless
     the second side is a curve (meta["edges"][1] == 'CURVE') or the bridge
@@ -164,6 +180,12 @@ def compute_blend(sources, meta, settings):
         missing = [n for n in meta["vias"] if n not in bpy.data.objects]
         if missing:
             raise ValueError("Via curves missing: %s" % ", ".join(missing))
+        if "via_at" in meta:
+            # v0.94 Insert Via Curve: each at its own place on the bridge
+            vias = [via_points(bpy.data.objects[n], dg) for n in meta["vias"]]
+            return blend_insert_net(Pa, oa, meta["edges"][0], Pb, ob, meta["edges"][1], vias,
+                                    meta["via_at"], meta["continuity"], meta.get("tension", 1.0),
+                                    meta.get("flip", False))
         vias = [read_polyline(bpy.data.objects[n], dg, 96) for n in meta["vias"]]
         return blend_via_net(Pa, oa, meta["edges"][0], Pb, ob, meta["edges"][1], vias,
                              meta["continuity"], meta.get("tension", 1.0), meta.get("flip", False))

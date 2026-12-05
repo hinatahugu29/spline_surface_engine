@@ -402,6 +402,48 @@ def test_blend_via_curves():
     assert err[(45,)] < 0.15 and err[(30, 60)] < 0.15 and err[()] > 0.3, err
 
 
+def test_blend_insert_via():
+    """v0.94 Insert Via Curve: a via made from a bridge's own iso-line changes
+    nothing; moved, the bridge passes through it exactly at its place, keeps
+    G0/G1/G2 at both ends, and the two halves of a pipe stay joined. Made
+    round (the true ring of the bend), the pipe stays round."""
+    from core.blend import blend_insert_net, blend_net
+    from core.nurbs import basis_matrix
+    tube, ring, radius_error = _bend_pipe()
+    g = np.linspace(0, 1, 60)
+    for cont in ('G0', 'G1', 'G2'):
+        nets = []
+        for a0, a1 in ((0, 180), (180, 360)):
+            A, B = tube(0, a0, a1, 1.0), tube(np.pi / 2, a0, a1, -1.0)
+            base, o = blend_net(*A, 'V1', *B, 'V1', cont, 1.0, reach='corners')
+            ts = [0.35, 0.6]
+            isos = [np.einsum('j,ijk->ik', basis_matrix(o[1], o[1], [t])[0], base) for t in ts]
+            net, oo, err = blend_insert_net(*A, 'V1', *B, 'V1',
+                                            [{"ctrl": c, "order": o[0], "poly": None} for c in isos],
+                                            ts, cont)
+            assert err == 0.0
+            same = np.abs(nurbs.eval_surface(net, oo, g, g) - nurbs.eval_surface(base, o, g, g)).max()
+            assert same < 1e-9, (cont, same)
+            moved = [c + np.array([-0.3, 0.1 * k, 0.3]) for k, c in enumerate(isos)]
+            net, oo, _ = blend_insert_net(*A, 'V1', *B, 'V1',
+                                          [{"ctrl": c, "order": o[0], "poly": None} for c in moved],
+                                          ts, cont)
+            for c, t in zip(moved, ts):
+                S = nurbs.eval_surface(net, oo, g, [t])[:, 0]
+                assert np.abs(S - nurbs.eval_curve(c, o[0], g)).max() < 1e-9
+            for P in (A, B):
+                sh = find_shared_edge(P[0], net, 1e-6, P[1], oo)
+                assert grade(measure(P[0], net, sh[0], sh[1], sh[2], P[1], oo)) == cont
+            nets.append((net, oo))
+        sh = find_shared_edge(nets[0][0], nets[1][0], 0.05, nets[0][1], nets[1][1])
+        assert sh is not None and sh[3] < 1e-9, (cont, sh)
+    A, B = tube(0, 0, 180, 1.0), tube(np.pi / 2, 0, 180, -1.0)
+    net, oo, err = blend_insert_net(*A, 'V1', *B, 'V1', [{"poly": ring(np.radians(45), 0, 180)}],
+                                    [0.5], 'G2')
+    print("inserted via made round: radius error %.3f (fit %.2g)" % (radius_error(net, oo), err))
+    assert radius_error(net, oo) < 0.15 and err < 1e-3
+
+
 def test_blend_bridge_g2():
     from core.blend import blend_net
     A, B = _poly_patch(0, 1), _poly_patch(2, 1)

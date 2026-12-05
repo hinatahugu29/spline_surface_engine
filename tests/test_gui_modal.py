@@ -434,6 +434,33 @@ def s_via_check():
           [(b["sources"], b.get("vias")) for b in new])
 
 
+# ---- Insert Via Curve (v0.94): click on a bridge
+def s_ins_setup():
+    for o in [o for o in bpy.data.objects if META_KEY in o and o.name.startswith("KA_blend")]:
+        bpy.data.objects.remove(o)        # (the bridge through KVia, which is not for this tool)
+    assert bpy.ops.spline_surface.bridge_edges(source_a="KA", edge_a='V1', source_b="KB",
+                                               edge_b='V0', continuity='G2') == {'FINISHED'}
+    S["ins"] = bpy.context.active_object.name
+    from spline_surface.core.nurbs import eval_surface
+    net, orders = world_net(bpy.data.objects[S["ins"]])
+    S["ins_at"] = to_window(eval_surface(net, orders, [0.5], [0.5])[0, 0])
+
+
+def s_ins_click():
+    win, area, region = view()
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        log("insert invoke", bpy.ops.spline_surface.insert_via_curve('INVOKE_DEFAULT'))
+    send('MOUSEMOVE', 'NOTHING', S["ins_at"])
+    press('LEFTMOUSE', S["ins_at"])
+
+
+def s_ins_check():
+    meta = json.loads(bpy.data.objects[S["ins"]][META_KEY])
+    ok = len(meta.get("vias", [])) == 1 and abs(meta["via_at"][0] - 0.5) < 0.07         and bpy.data.objects[meta["vias"][0]].type == 'CURVE'
+    check("Insert Via Curve: click on the bridge's middle -> a curve there, in its recipe", ok,
+          (meta.get("vias"), meta.get("via_at")))
+
+
 # ---- Loft: click the sections in order
 def s_loft_setup():
     from spline_surface.projecting import make_bezier_curve
@@ -996,6 +1023,7 @@ STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust
          s_fill_setup, s_fill_start, s_fill_click, s_fill_enter, s_fill_check,
          s_kind_setup, s_kind_edges, s_kind_edges_check, s_kind_curves, s_kind_curves_check,
          s_via_setup, s_via_clicks, s_via_enter, s_via_check,
+         s_ins_setup, s_ins_click, s_ins_check,
          s_loft_setup, s_loft_clicks, s_loft_enter, s_loft_check, s_cp_setup, s_cp_insert, s_cp_insert_check, s_cp_slide, s_cp_slide_check,
          s_cp_dissolve, s_cp_dissolve_check, s_cp_undo_enter, s_cp_undo_check,
          s_es_setup, s_es_slide, s_es_check,

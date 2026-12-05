@@ -230,3 +230,73 @@ def blend_via_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b, vias,
     if sign_a < 0:
         net = net[:, ::-1]
     return net, (k, kv), err
+
+
+def _min_bend_offsets(nv, kv, params, residuals, continuity):
+    """Offset rows across a bridge (nv points, order kv) that are zero where the
+    end conditions sit (G2: three rows each end, G1: two, G0: one), reach
+    `residuals` at `params`, and bend the least. Every column uses the same
+    matrix, so a column depends only on its own residuals."""
+    keep = {'G0': 1, 'G1': 2, 'G2': 3}[continuity]
+    free = list(range(keep, nv - keep))
+    m = len(params)
+    if len(free) < m:
+        raise ValueError("too many via curves for this bridge")
+    B = basis_matrix(nv, kv, np.asarray(params, float))[:, free]
+    Dd = np.diff(np.eye(nv), 2, axis=0)[:, free]
+    K = np.block([[Dd.T @ Dd, B.T], [B, np.zeros((m, m))]])
+    R = np.stack([r.ravel() for r in residuals])
+    sol = np.linalg.solve(K, np.vstack([np.zeros((len(free), R.shape[1])), R]))
+    out = np.zeros((nv, R.shape[1]))
+    out[free] = sol[:len(free)]
+    return out
+
+
+def blend_insert_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b, vias, params,
+                     continuity='G2', tension=1.0, flip=False):
+    """A bridge with via curves inserted on it (Insert Via Curve, v0.94).
+
+    The plain bridge (blend_net, reach 'corners') is written in a structure
+    with one more span across per via (exact: it is one polynomial), then
+    offset by the least-bending rows that keep the end conditions and carry
+    it through each via at its own parameter `params` (v of the bridge as
+    stored). A via made from the bridge's own iso-line there gives a zero
+    offset: inserting changes nothing. Each via is a dict: "poly" its
+    polyline (fitted), and "ctrl"/"order" its control points and order when it
+    is a NURBS curve -- used as they are if that is the bridge's own structure
+    along its edges. Returns (net, orders, max via fit error).
+    """
+    base, (k, kd) = blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
+                              continuity, tension, flip, reach='corners')
+    order = np.argsort(params)
+    params = np.asarray(params, float)[order]
+    vias = [vias[i] for i in order]
+    if len(params) and (params.min() <= 0.0 or params.max() >= 1.0
+                        or (len(params) > 1 and np.diff(params).min() < 1e-6)):
+        raise ValueError("via curves must sit inside the bridge, at different places")
+    n = base.shape[0]
+    m = len(vias)
+    nv, kv = kd + m, kd
+    t = np.linspace(0.0, 1.0, 200)
+    flat = base.transpose(1, 0, 2).reshape(kd, -1)
+    X = np.linalg.lstsq(basis_matrix(nv, kv, t), basis_matrix(kd, kd, t) @ flat, rcond=None)[0]
+    X[0], X[-1] = flat[0], flat[-1]
+    if not m:
+        return base, (k, kd), 0.0
+    iso = basis_matrix(nv, kv, params) @ X
+    residuals, err = [], 0.0
+    for via, line in zip(vias, iso):
+        line = line.reshape(n, 3)
+        C = via.get("ctrl")
+        if C is not None and len(C) == n and via.get("order") == k:
+            C, e = np.asarray(C, float), 0.0
+        else:
+            C, e = _fit_polyline(np.asarray(via["poly"], float), n, k)
+        same = np.linalg.norm(C[0] - line[0]) + np.linalg.norm(C[-1] - line[-1])
+        cross = np.linalg.norm(C[-1] - line[0]) + np.linalg.norm(C[0] - line[-1])
+        if cross < same:
+            C = C[::-1]
+        residuals.append(C - line)
+        err = max(err, e)
+    X = X + _min_bend_offsets(nv, kv, params, residuals, continuity)
+    return X.reshape(nv, n, 3).transpose(1, 0, 2), (k, kv), err

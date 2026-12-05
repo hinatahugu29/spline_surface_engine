@@ -1,10 +1,17 @@
-"""Corner Fill, Bridge Edges and Sweep: the modal tools that pick two patch edges."""
+"""Corner Fill, Bridge Edges and Sweep: the modal tools that pick two patch edges.
+Insert Via Curve: a section curve put on a bridge, which then follows it."""
+import json
+
 import bpy
+import numpy as np
 
 from .bridge.write_surface import build_surface_data, new_patch_object
 from . import pick
 from . import zebra
-from .recipe import EDGE_KEYS, OPPOSITE_EDGE, _make_active, iso_lines, store_meta, surface_edges
+from .core.continuity import find_shared_edge
+from .recipe import (EDGE_KEYS, META_KEY, OPPOSITE_EDGE, _make_active, hand_edited, iso_lines,
+                     store_meta, surface_edges, world_net)
+from .splitting import SS_OT_duplicate_edge_curve
 from . import rebuild
 from .rebuild import compute_blend, compute_corner, compute_sweep
 from .orienting import face_like
@@ -591,4 +598,204 @@ class SS_OT_sweep(_EdgePairPicker, bpy.types.Operator):
         return result
 
 
-classes = (SS_OT_corner_fill, SS_OT_bridge_edges, SS_OT_sweep)
+def insertable_bridge(ob):
+    """The recipe of a bridge Insert Via Curve can work on, else None: a
+    Bridge Edges patch between two patch edges (not a fillet's, not to a
+    curve, not hand-edited, and with no via curves picked in Bridge Edges)."""
+    if ob is None or ob.type != 'SURFACE' or META_KEY not in ob:
+        return None
+    try:
+        meta = json.loads(ob[META_KEY])
+    except (ValueError, TypeError):
+        return None
+    if meta.get("method") != "blend" or "fillet" in meta or meta["edges"][1] == 'CURVE':
+        return None
+    if meta.get("vias") and "via_at" not in meta:
+        return None
+    if hand_edited(ob, meta):
+        return None
+    return meta
+
+
+def _side_point(net, orders, edge, t):
+    from .core.nurbs import eval_points
+    return eval_points(net, orders, [0.0 if edge == 'U0' else 1.0], [t])[0]
+
+
+def bridge_partners(ob, t, candidates):
+    """[(other bridge, t there)] for the bridges sharing a side edge with `ob`
+    (the other half of a pipe): a via at `t` on `ob` needs one at the same
+    place on them, or the side between the two would come apart."""
+    from .core.nurbs import eval_points
+    P, o = world_net(ob)
+    size = np.ptp(P.reshape(-1, 3), axis=0).max()
+    out = []
+    for q in candidates:
+        if q is ob:
+            continue
+        Q, qo = world_net(q)
+        sh = find_shared_edge(P, Q, 1e-4 * size + 1e-9, o, qo)
+        if sh is None or sh[0] not in ('U0', 'U1') or sh[1] not in ('U0', 'U1'):
+            continue
+        p = _side_point(P, o, sh[0], t)
+        s = np.linspace(0.0, 1.0, 2001)
+        line = eval_points(Q, qo, np.full(len(s), 0.0 if sh[1] == 'U0' else 1.0), s)
+        tq = float(s[np.argmin(np.linalg.norm(line - p, axis=1))])
+        for exact in (t, 1.0 - t):           # same or opposite way across: be exact
+            if abs(tq - exact) < 2e-3:
+                tq = exact
+        out.append((q, tq))
+    return out
+
+
+def _via_curve_object(name, points, order, collection, origin):
+    """A NURBS curve (Endpoint on) through the given control points, its origin at `origin`."""
+    cu = bpy.data.curves.new(name, 'CURVE')
+    cu.dimensions = '3D'
+    sp = cu.splines.new('NURBS')
+    sp.points.add(len(points) - 1)
+    for p, co in zip(sp.points, points - origin):
+        p.co = (*co, 1.0)
+    sp.order_u = order
+    sp.use_endpoint_u = True
+    ob = bpy.data.objects.new(name, cu)
+    ob.location = origin
+    collection.objects.link(ob)
+    return ob
+
+
+def via_line(context, ob, meta, t):
+    """Control points of bridge `ob`'s iso-line v = t, in its structure along the edges
+    (from the recipe, before any Match), and the order along them."""
+    from .core.nurbs import basis_matrix
+    sources = [bpy.data.objects[n] for n in meta["sources"]]
+    net, orders, _ = compute_blend(sources, meta, context.scene.spline_surface)
+    return np.einsum('j,ijk->ik', basis_matrix(net.shape[1], orders[1], [t])[0], net), orders[0]
+
+
+def insert_vias(context, picks):
+    """Put via curves on bridges: picks [[(bridge, t), ...] per group], a group being
+    the places that belong together (one click and the same place on the pipe's
+    other half; they share one origin, so turning or scaling them about their
+    own origins keeps the halves together). Each curve starts as the bridge's
+    own iso-line there, so nothing moves; from then on the bridge passes
+    through it. Returns the new curve objects."""
+    from . import live
+    plan, made = {}, []
+    for group in picks:
+        items = []
+        for ob, t in group:
+            meta = plan.get(ob.name, (None, None))[0] or insertable_bridge(ob)
+            have = plan.get(ob.name, (meta, list(zip(meta.get("vias", []),
+                                                      meta.get("via_at", [])))))[1]
+            if not 1e-3 < t < 1 - 1e-3 or any(abs(t - t0) < 1e-3 for _, t0 in have):
+                continue
+            line, order = via_line(context, ob, meta, t)
+            items.append((ob, t, line, order, meta, have))
+        if not items:
+            continue
+        origin = np.concatenate([it[2] for it in items]).mean(axis=0)
+        for ob, t, line, order, meta, have in items:
+            coll = ob.users_collection[0] if ob.users_collection else context.collection
+            cob = _via_curve_object(ob.name + "_via", line, order, coll, origin)
+            have.append((cob.name, t))
+            plan[ob.name] = (meta, have)
+            made.append(cob)
+    for name, (meta, have) in plan.items():
+        ob = bpy.data.objects[name]
+        have.sort(key=lambda h: h[1])
+        meta["vias"] = [n for n, _ in have]
+        meta["via_at"] = [t for _, t in have]
+        store_meta(ob, meta)
+        status, msg = live.rebuild(ob, context)
+        if status not in ("ok", "deferred"):
+            raise ValueError(msg)
+    return made
+
+
+class SS_OT_insert_via_curve(SS_OT_duplicate_edge_curve):
+    bl_idname = "spline_surface.insert_via_curve"
+    bl_label = "Insert Via Curve"
+    bl_description = ("Put a section curve on a Bridge Edges patch: click where on the bridge. "
+                      "The curve starts on the bridge as it is (nothing moves); move, turn, scale "
+                      "or edit it and the bridge passes through it, still G1/G2 at both ends. "
+                      "The other half of a pipe gets one at the same place. Shift+click: "
+                      "several, then Enter")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    snap: bpy.props.BoolProperty(
+        name="Snap to Spans", default=False,
+        description="Snap to the bridge's span boundaries (off: anywhere across it)")
+
+    @classmethod
+    def poll(cls, context):
+        # (cheap: the panel asks on every redraw; execute checks each bridge fully)
+        return context.mode == 'OBJECT' and any(
+            o.type == 'SURFACE' and '"blend"' in o.get(META_KEY, "")
+            for o in context.visible_objects)
+
+    def invoke(self, context, event):
+        self.direction = 'V'               # sections run along the bridged edges
+        self.edges = ""
+        if context.area is None or context.area.type != 'VIEW_3D':
+            return self.execute(context)
+        ok = {o.name for o in context.visible_objects if insertable_bridge(o) is not None}
+        if not ok:
+            self.report({'ERROR'}, "No Bridge Edges patch to put a curve on")
+            return {'CANCELLED'}
+        result = super().invoke(context, event)
+        if result == {'RUNNING_MODAL'}:
+            self._patches = {n: v for n, v in self._patches.items() if n in ok}
+            self._grid = {n: v for n, v in self._grid.items() if n in ok}
+        return result
+
+    def _header(self, context):
+        context.area.header_text_set(
+            "Insert Via Curve: click on a bridge to put a curve there (and finish)   "
+            "Shift+click: add and keep picking (%d so far)   Enter: finish   "
+            "S: snap to spans (%s)   Esc/RMB: cancel"
+            % (len(self._picked), "on" if self.snap else "off"))
+
+    def modal(self, context, event):
+        if event.type == 'D':
+            return {'RUNNING_MODAL'}       # only sections make sense on a bridge
+        return super().modal(context, event)
+
+    def execute(self, context):
+        picks = json.loads(self.edges) if self.edges else None
+        if not picks:
+            ob = bpy.data.objects.get(self.source) if self.source else context.active_object
+            if insertable_bridge(ob) is None:
+                self.report({'ERROR'}, "Pick a Bridge Edges patch")
+                return {'CANCELLED'}
+            picks = [[ob.name, 'V', self.t]]
+        bridges = [o for o in bpy.data.objects if insertable_bridge(o) is not None]
+        groups = []
+        for name, _, t in picks:
+            ob = bpy.data.objects.get(name)
+            if insertable_bridge(ob) is None:
+                continue
+            if self.snap:
+                net, orders = world_net(ob)
+                spans = net.shape[1] - orders[1] + 1
+                if spans > 1:
+                    t = round(t * spans) / spans
+            groups.append([(ob, t)] + bridge_partners(ob, t, bridges))
+        try:
+            made = insert_vias(context, groups)
+        except ValueError as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        if not made:
+            self.report({'WARNING'}, "No curve put in (a via curve is already there, or at an end)")
+            return {'CANCELLED'}
+        for o in context.selected_objects:
+            o.select_set(False)
+        for o in made:
+            o.select_set(True)
+        context.view_layer.objects.active = made[0]
+        self.report({'INFO'}, "Put in %d via curve(s): move them to shape the bridge" % len(made))
+        return {'FINISHED'}
+
+
+classes = (SS_OT_corner_fill, SS_OT_bridge_edges, SS_OT_sweep, SS_OT_insert_via_curve)
