@@ -1627,6 +1627,24 @@ def split_ngons_no_slivers():
     bm.free()
 
 
+def handlers_survive_file_load():
+    """Opening a file (File > New / Open) keeps the add-on's handlers: Blender
+    drops every handler not marked persistent, which stopped Live Update and the
+    overlays until Blender restarted (issue #1, fixed in v0.82.1; this check
+    added in v0.94.11)."""
+
+    def mine():
+        return {name: sorted("%s.%s" % (f.__module__, f.__name__)
+                             for f in getattr(bpy.app.handlers, name)
+                             if f.__module__.startswith("spline_surface"))
+                for name in ("depsgraph_update_post", "load_post", "undo_post", "redo_post")}
+    before = mine()
+    bpy.ops.wm.read_homefile(use_empty=True)
+    after = mine()
+    print("handlers before / after loading a file:", before, after)
+    assert before == after and before["depsgraph_update_post"] and before["load_post"], (before, after)
+
+
 def recipe_registry():
     from spline_surface.rebuild import RECIPES
     expected = {"coons", "loft", "extend", "flange", "sweep", "corner", "fill", "blend",
@@ -3581,6 +3599,7 @@ def run():
     far_from_origin_keeps_g2()
     split_ngons_no_slivers()
     scene_full_copy()           # last: switches the context scene
+    handlers_survive_file_load()  # after it: loads an empty file
     spline_surface.unregister()
     print("ALL OK")
 

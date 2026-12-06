@@ -50,7 +50,10 @@ class _EdgePairPicker(pick.ModalPicker):
         return {'RUNNING_MODAL'}
 
     def _header(self, context):
-        step = "click the first edge" if self._first is None else "click the second edge"
+        # the preview (and what C and the wheel change) only shows while the
+        # second edge is hovered, and the second click finishes (issue #1's note)
+        step = ("click the first edge" if self._first is None else
+                "hover the second edge to preview (C / Wheel change it), click to finish")
         context.area.header_text_set(
             self._title + ": %s   C: %s   Wheel: tension %.2f%s   Esc/RMB: cancel"
             % (step, self.continuity, self.tension, self._kind_hint()))
