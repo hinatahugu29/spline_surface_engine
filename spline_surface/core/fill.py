@@ -27,6 +27,7 @@ STAR_POINTS = 13  # corner quads of N-sided fills: finer, so corner averaging st
 CUSP_ANGLE = 30.0  # a quad corner opening less than this (deg) is a cusp: near it the
 CUSP_SHARE = 0.15   # sides' tangent rows reach at most this share of the wedge's width
 CUSP_SIDE_REACH = 0.3  # ... and an N-sided fill with cusps reaches this much less from its sides
+CUSP_SLOPE = 1.0       # ... and in a four-sided one that cap changes at most this much over a side
 
 
 def _structure(na, ka, nb, kb, min_points=MIN_POINTS, max_spans=64):
@@ -192,7 +193,7 @@ def curve_tangents(loop):
 
 
 def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first=False,
-             inside=None, lead=None, cusp=False, fair=False):
+             inside=None, lead=None, cusp=False, fair=False, cusp_smooth=False):
     """One patch from four loop-oriented sides (c0->c1, c1->c2, c2->c3, c3->c0).
 
     More points (min_points) keep the averaged corner zones small. With
@@ -206,6 +207,8 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
     cusp: near a corner opening less than CUSP_ANGLE, the sides' tangent rows reach
     at most CUSP_SHARE of the width between the two sides (holes with cusps only:
     the quad cap's narrow corners keep their exact G2 rows).
+    cusp_smooth: with cusp, the cap on a side's reach changes slowly along it
+    (CUSP_SLOPE), keeping the curvature rows true near the cusps.
     fair: smooth the inner points past the sides' rows (fair_net), keeping the
     edges and the rows that carry G1 / G2. The rows reach in by the sides' own
     slope while the Coons blend behind them knows nothing of it: a line of
@@ -269,6 +272,13 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
                 width = np.linalg.norm(a0[None] + f[..., None] * ab[None] - E[:, None], axis=2).min(1)
                 limit = np.minimum(1.0, CUSP_SHARE * width / np.maximum(reach, 1e-30))
                 cap = np.minimum(cap, limit)
+            if cusp_smooth and not np.all(cap >= 1.0):
+                # the largest cap under it that changes by at most CUSP_SLOPE over
+                # the side: a reach cut short abruptly near a cusp bent the patch
+                # across the side there, and the curvature rows no longer matched
+                # (test-14's four blends: 8 times the blends' curvature near the
+                # tips; 2.3 at most now, v0.94.10)
+                cap = np.min(cap[None, :] + CUSP_SLOPE * np.abs(s[:, None] - s[None, :]), axis=1)
             return alpha if np.all(cap >= 1.0) else alpha * cap[:, None]
         acc = np.zeros_like(net)
         cnt = np.zeros(net.shape[:2] + (1,))
@@ -1488,7 +1498,7 @@ def _concave_split(loop, ref):
 
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
-                 aim_curved=False, corner_reach=False, _depth=0):
+                 aim_curved=False, corner_reach=False, cusp_smooth=False, _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1519,6 +1529,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     (_star_quads). Off for recipes made before it existed.
     corner_reach: the star's half-sides reach at right-angled corners as far as
     the edge they meet (_corner_reach). Off for recipes made before it existed.
+    cusp_smooth: a four-sided hole with cusps caps its sides' reach smoothly
+    (quad_net). Off for recipes made before it existed.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1535,7 +1547,7 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
             return [part for half in halves
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
                                              curve_planes, fair_inside, split_concave, aim_curved,
-                                             corner_reach, _depth + 1)]
+                                             corner_reach, cusp_smooth, _depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop
@@ -1587,7 +1599,7 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         raise ValueError("two sides can only be filled radially")
     if len(loop) == 4:
         nets = [quad_net(loop, continuity, tension, STAR_POINTS, g1_first=True,
-                         cusp=max(_corner_turn(loop)) > 180.0 - CUSP_ANGLE)]
+                         cusp=max(_corner_turn(loop)) > 180.0 - CUSP_ANGLE, cusp_smooth=cusp_smooth)]
     elif grid is not None:
         centre, normal = grid
         normal = normal * (1.0 if np.dot(normal, ref) >= 0 else -1.0)

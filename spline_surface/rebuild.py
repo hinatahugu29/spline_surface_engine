@@ -147,6 +147,7 @@ def compute_fill(meta, settings):
                         split_concave=meta.get("split_concave", False),
                         aim_curved=meta.get("aim_curved", False),
                         corner_reach=meta.get("corner_reach", False),
+                        cusp_smooth=meta.get("cusp_smooth", False),
                         tol=settings.gap_tolerance * 0.1 * size + 1e-6,
                         layout=meta.get("layout", 'AUTO'))
 

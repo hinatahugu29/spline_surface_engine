@@ -23,6 +23,10 @@ Fill Hole at its defaults (G2, Auto, Tension 1), then measured:
   ripple     curvature ripple inside the fill: the largest Laplacian of the mean
              curvature on a 41 x 41 parameter grid per patch (its outer ring left
              out), times the hole's size, so it has no unit
+  curv_out   worst curvature mismatch across the seams with the patches around
+             the fill (G2), sampled from 10% to 90% along each seam (the very
+             tips of a cusp have no normal), relative to the neighbour's
+             curvature (or to 1 / the hole's size where that is flatter)
   shape      holes cut out of a known surface: the fill's largest distance from
              that surface, relative to the hole's size (0 = it rebuilt the surface)
   mesh_wrong / mesh_tris / mesh_normal
@@ -303,6 +307,22 @@ def run_in_blender():
         picks += ["%s:CURVE" % c.name for c in curves]
         return [picks], 2.0 * setback, None
 
+    def fixture(name):
+        """Patches around a hole saved from a scene (tests/<name>.json: each
+        patch's net, orders and the edge on the hole)."""
+        with open(os.path.join(ROOT, "tests", name + ".json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+        picks = []
+        for i, p in enumerate(data["patches"]):
+            net = np.array(p["net"])
+            cu = build_surface_data("H%d" % i, net, 24, tuple(p["orders"]), origin='centre')
+            ob = new_patch_object(cu.name, cu)
+            scene.collection.objects.link(ob)
+            store_meta(ob, raw_meta(net, tuple(p["orders"])))
+            picks.append("%s:%s" % (ob.name, p["edge"]))
+        pts = np.concatenate([np.array(p["net"]).reshape(-1, 3) for p in data["patches"]])
+        return [picks], float(np.ptp(pts, axis=0).max()) * 0.5, None
+
     CASES = {
         "cross_equal": lambda: junction([0, 90, 180, 270], [1, 1, 1, 1]),
         "cross_unequal": lambda: junction([0, 90, 180, 270], [1, 0.6, 1, 0.6]),
@@ -313,6 +333,8 @@ def run_in_blender():
         "corner_setback": lambda: corner_setback(),
         "corner_unequal": lambda: corner_setback((0.3, 0.5, 0.8), setback=1.2),
         "corner_short_setback": lambda: corner_setback(setback=0.6),
+        "cusp_cross": lambda: fixture("cusp_cross"),
+        "cusp_three_tubes": lambda: fixture("cusp_hole"),
         "saddle_square": lambda: surface_hole(regular(4, 0.9, math.pi / 4), saddle),
         "saddle_hexagon": lambda: surface_hole(regular(6, 0.9), saddle),
         "dome_pentagon": lambda: surface_hole(regular(5, 0.9, math.pi / 2), dome),
@@ -340,6 +362,39 @@ def run_in_blender():
         lap = H[2:, 1:-1] + H[:-2, 1:-1] + H[1:-1, 2:] + H[1:-1, :-2] - 4 * H[1:-1, 1:-1]
         inner = lap[1:-1, 1:-1]          # the rim rows see the poles of radial fills
         return float(np.abs(inner).max()) * size
+
+    def normal_curvature(P, orders, u, v, d):
+        Su, Sv = eval_points(P, orders, u, v, 1, 0), eval_points(P, orders, u, v, 0, 1)
+        n = np.cross(Su, Sv)
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+        L, M, N = [(eval_points(P, orders, u, v, a, b) * n).sum(1) for a, b in ((2, 0), (1, 1), (0, 2))]
+        out = []
+        for i in range(len(u)):
+            (x, y), *_ = np.linalg.lstsq(np.stack([Su[i], Sv[i]], 1), d[i], rcond=None)
+            I = np.dot(x * Su[i] + y * Sv[i], x * Su[i] + y * Sv[i])
+            out.append((L[i] * x * x + 2 * M[i] * x * y + N[i] * y * y) / max(I, 1e-24))
+        return np.array(out), n
+
+    EDGE_UV = {"U0": lambda t: (0 * t, t), "U1": lambda t: (0 * t + 1, t),
+               "V0": lambda t: (t, 0 * t), "V1": lambda t: (t, 0 * t + 1)}
+
+    def seam_curvature(Pa, oa, ea, Pb, ob, eb, size):
+        """Worst relative curvature mismatch across a seam, 10% to 90% along it."""
+        t = np.linspace(0.1, 0.9, 17)
+        ua, va = EDGE_UV[ea](t)
+        pa = eval_points(Pa, oa, ua, va)
+        dense = np.linspace(0.0, 1.0, 401)
+        ub_all, vb_all = EDGE_UV[eb](dense)
+        pb_all = eval_points(Pb, ob, ub_all, vb_all)
+        j = np.linalg.norm(pa[:, None] - pb_all[None], axis=2).argmin(1)
+        tang = eval_points(Pa, oa, ua, va, 1, 0) if ea[0] == "V" else eval_points(Pa, oa, ua, va, 0, 1)
+        _, na = normal_curvature(Pa, oa, ua, va, tang)
+        across = np.cross(na, tang)
+        across /= np.maximum(np.linalg.norm(across, axis=1, keepdims=True), 1e-12)
+        ka, _ = normal_curvature(Pa, oa, ua, va, across)
+        kb, nb = normal_curvature(Pb, ob, ub_all[j], vb_all[j], across)
+        kb = kb * np.sign((na * nb).sum(1))           # the same side up for both
+        return float((np.abs(ka - kb) / np.maximum(np.abs(kb), 1.0 / size)).max())
 
     def mesh_checks(obs):
         me, _ = weld_mesh("bench_mesh", obs, 48)
@@ -431,19 +486,24 @@ def run_in_blender():
             row["parts"] = len(fills)
             nets = {o.name: world_net(o) for o in surrounding + fills}
             fill_names = {o.name for o in fills}
-            seam_out = seam_in = gap = 0.0
+            seam_out = seam_in = gap = curv_out = 0.0
             for r in measure_seams(nets, settings):
                 ina, inb = r["a"] in fill_names, r["b"] in fill_names
                 if ina and inb:
                     seam_in = max(seam_in, r["angle"])
                 elif ina or inb:
                     seam_out = max(seam_out, r["angle"])
+                    # sampled along the fill's edge: it may be a piece of the other's
+                    f, o_ = ("a", "b") if ina else ("b", "a")
+                    curv_out = max(curv_out, seam_curvature(*nets[r[f]], r["edge_" + f],
+                                                            *nets[r[o_]], r["edge_" + o_], size))
                 else:
                     continue
                 gap = max(gap, r["gap"])
             row["seam_out"] = round(seam_out, 3)
             row["seam_in"] = round(seam_in, 3)
             row["gap"] = float("%.2g" % (gap / size))
+            row["curv_out"] = round(curv_out, 3)
             row["ripple"] = round(max(curvature_ripple(*nets[n], size) for n in fill_names), 3)
             if base is not None:
                 row["shape"] = float("%.3g" % shape_error(fills, base, size))
@@ -467,8 +527,8 @@ def run_in_blender():
     if compare and os.path.exists(compare):
         with open(compare, encoding="utf-8") as fh:
             old = json.load(fh).get("cases", {})
-    keys = ["parts", "seam_out", "seam_in", "gap", "ripple", "shape", "mesh_wrong", "mesh_tris",
-            "mesh_normal"]
+    keys = ["parts", "seam_out", "seam_in", "gap", "curv_out", "ripple", "shape", "mesh_wrong",
+            "mesh_tris", "mesh_normal"]
 
     def cell(name, k):
         v = results[name].get(k)

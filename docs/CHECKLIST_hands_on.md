@@ -1,4 +1,4 @@
-# 手で確かめる項目（v0.73〜v0.94.9）
+# 手で確かめる項目（v0.73〜v0.94.10）
 
 自動テストは数値（隙間、角度、面の数）を確かめています。ここに並べたのは、**操作の感触と見た目**のように、人が触って見ないと分からない項目です。各項目の「見ること」に当てはまらなかったら、Help パネルの **Copy Bug Report** の内容と一緒に知らせてください。
 
@@ -187,4 +187,5 @@
 | `py tools/fill_bench.py cylinder_l_shape` で作られる `bench/fill/cylinder_l_shape.blend` を開き、Fill Hole を消して、L 字の6辺でもう一度 Fill Hole（v0.94.7） | 2枚に分かれて埋まり、凹んだ角で折り返さない。ゼブラで2枚の境目に段差がない |
 | `py tools/fill_bench.py dome_pentagon` の `bench/fill/dome_pentagon.blend` を開き、Fill Hole を消して5辺でもう一度 Fill Hole（v0.94.8） | 埋めた所が周りのドームより盛り上がらない。ゼブラの縞が丸い輪のまま続く |
 | `py tools/fill_bench.py cross_unequal y_60` の `.blend` を開き、上下の Fill Hole を消して埋め直す（v0.94.9） | 細いパイプや 60° の側の股の近くで、ゼブラの縞が波打たない |
+| `test-14.blend` で、4本のブレンドの手前側の辺を Fill Hole（v0.94.10） | 尖った角の近くで、ゼブラの縞がくさび形に曲がらず、ブレンドから素直に続く |
 | 判断してほしいこと | Separate Extras を既定でオンにしたいか。Insert Via Curve の名前と置き場所（Bridge Edges のすぐ下）がわかりやすいか。V → 辺 → カーブ → 辺 の流れが自然か |

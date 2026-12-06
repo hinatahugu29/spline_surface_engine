@@ -482,6 +482,74 @@ def fillet_twice_radius():
     assert abs(json.loads(bpy.data.objects[C][META_KEY])["fillet"]["radius"] - 0.2) < 1e-12
 
 
+def fill_cusp_cross_g2():
+    """A hole with four cusps, between the G2 blends in the crotches of four
+    crossing pipes (tests/cusp_cross.json, from test-14). Near a cusp the sides'
+    rows are cut short so the thin wedge does not fold; cut short abruptly, the
+    fill bent across its sides there and its curvature across the seams was up
+    to 8 times the blends' near the tips (v0.94.10: the cut changes smoothly
+    along the side). Checked from 10% to 90% along every seam, as the bench does."""
+    from spline_surface.bridge.write_surface import build_surface_data
+    from spline_surface.core.nurbs import eval_points
+    from spline_surface.recipe import store_meta
+    ctx = bpy.context
+    data = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cusp_cross.json")))
+    names, blends = [], []
+    for i, p in enumerate(data["patches"]):
+        net = np.array(p["net"])
+        cu = build_surface_data("CX%d" % i, net, 12, tuple(p["orders"]))
+        ob = bpy.data.objects.new(cu.name, cu)
+        ctx.collection.objects.link(ob)
+        store_meta(ob, {"method": "raw", "sources": [], "net": net.tolist(), "orders": list(p["orders"])})
+        names.append((ob.name, p["edge"]))
+        blends.append(ob)
+    ctx.view_layer.update()
+    assert bpy.ops.spline_surface.fill_hole(picks=";".join("%s:%s" % n for n in names)) == {'FINISHED'}
+    fill = ctx.selected_objects[0]
+    Pf, of = world_net(fill)
+    uv = {"U0": lambda t: (0 * t, t), "U1": lambda t: (0 * t + 1, t),
+          "V0": lambda t: (t, 0 * t), "V1": lambda t: (t, 0 * t + 1)}
+
+    def curv(P, o, u, v, d):
+        Su, Sv = eval_points(P, o, u, v, 1, 0), eval_points(P, o, u, v, 0, 1)
+        n = np.cross(Su, Sv)
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        L, M, N = [(eval_points(P, o, u, v, a, b) * n).sum(1) for a, b in ((2, 0), (1, 1), (0, 2))]
+        out = []
+        for i in range(len(u)):
+            (x, y), *_ = np.linalg.lstsq(np.stack([Su[i], Sv[i]], 1), d[i], rcond=None)
+            w = x * Su[i] + y * Sv[i]
+            out.append((L[i] * x * x + 2 * M[i] * x * y + N[i] * y * y) / np.dot(w, w))
+        return np.array(out), n
+    t = np.linspace(0.1, 0.9, 17)
+    dense = np.linspace(0.0, 1.0, 401)
+    worst, seams = 0.0, 0
+    for ef, f in uv.items():
+        u, v = f(t)
+        p = eval_points(Pf, of, u, v)
+        for ob in blends:
+            Pb, obr = world_net(ob)
+            for eb, g in uv.items():
+                ub, vb = g(dense)
+                q = eval_points(Pb, obr, ub, vb)
+                dist = np.linalg.norm(p[:, None] - q[None], axis=2)
+                j = dist.argmin(1)
+                if dist[np.arange(len(t)), j].max() > 1e-3:
+                    continue
+                seams += 1
+                tang = eval_points(Pf, of, u, v, 1, 0) if ef[0] == "V" else eval_points(Pf, of, u, v, 0, 1)
+                _, nf = curv(Pf, of, u, v, tang)
+                across = np.cross(nf, tang)
+                kf, _ = curv(Pf, of, u, v, across)
+                kb, nb = curv(Pb, obr, ub[j], vb[j], across)
+                kb = kb * np.sign((nf * nb).sum(1))
+                worst = max(worst, float((np.abs(kf - kb) / np.maximum(np.abs(kb), 0.5)).max()))
+    print("cusp cross: %d seams, worst curvature mismatch %.2f" % (seams, worst))
+    assert seams == 4 and worst < 3.0, (seams, worst)     # 7.2 before
+    for o in [fill] + blends:
+        bpy.data.objects.remove(o)
+
+
 def to_mesh_cusped_fill():
     """v0.92.1: To Mesh of a Fill Hole in a hole with cusps (tests/cusp_hole.json:
     three tubes' crotch blends) has no edge with three or more faces and no face
@@ -3493,6 +3561,7 @@ def run():
     refine_keeps_following()
     fillet_twice_radius()
     to_mesh_cusped_fill()
+    fill_cusp_cross_g2()
     bridge_via_curves()
     insert_via_curve()
     even_gap_follows()
