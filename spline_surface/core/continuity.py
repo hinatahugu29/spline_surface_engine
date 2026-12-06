@@ -61,6 +61,57 @@ def find_shared_edge(Pa, Pb, tol, orders_a=None, orders_b=None, samples=16):
     return best if best and best[3] <= tol else None
 
 
+PIECE_SAMPLES = 129   # samples along the long edge when looking for the pieces on it
+PIECE_SNAP = 0.02     # a piece's ends within this (of the long edge's parameter) of 1/m steps
+
+
+def partial_edges(patches, rel_tol=1e-3):
+    """[(a, edge_a, b, edge_b, m, reversed)]: an edge of patch b lies on an edge of
+    patch a as one of m equal parameter pieces (a Fill Hole around a centre puts
+    two corner quads on each side: m = 2); `reversed` as in find_shared_edge.
+    find_shared_edge only sees whole edges, so these seams were left out where
+    patches have to agree along them (To Mesh's counts and facing, v0.94.6).
+    patches: [(net, orders)]."""
+    out = []
+    t_long = np.linspace(0.0, 1.0, PIECE_SAMPLES)
+    t_short = np.linspace(0.0, 1.0, 9)
+    flat = [np.asarray(n).reshape(-1, 3) for n, _ in patches]
+    boxes = [(f.min(0), f.max(0)) for f in flat]
+    sizes = [float(np.ptp(f, axis=0).max()) for f in flat]
+    for a, (Pa, oa) in enumerate(patches):
+        for b, (Pb, ob) in enumerate(patches):
+            if a == b:
+                continue
+            tol = max(rel_tol * max(sizes[a], sizes[b]), 1e-9)
+            (lo_a, hi_a), (lo_b, hi_b) = boxes[a], boxes[b]
+            if np.any(lo_a - tol > hi_b) or np.any(lo_b - tol > hi_a):
+                continue
+            for ea in EDGES:
+                ca = _edge_curve(Pa, oa, ea, t_long)
+                if np.linalg.norm(np.diff(ca, axis=0), axis=1).sum() <= tol:
+                    continue
+                for eb in EDGES:
+                    cb = _edge_curve(Pb, ob, eb, t_short)
+                    if np.linalg.norm(cb[-1] - cb[0]) <= tol:
+                        continue
+                    d = np.linalg.norm(cb[:, None] - ca[None], axis=2)
+                    j = d.argmin(axis=1)
+                    if d[np.arange(len(cb)), j].max() > 4 * tol:
+                        continue
+                    s = t_long[j]
+                    f = abs(s[-1] - s[0])
+                    if f > 0.95 or f < 0.05:
+                        continue
+                    m = int(round(1.0 / f))
+                    lo = min(s[0], s[-1])
+                    # equal pieces, parametrised in step with the long edge
+                    if (abs(f * m - 1.0) > m * PIECE_SNAP or abs(lo * m - round(lo * m)) > m * PIECE_SNAP
+                            or np.abs(s - np.linspace(s[0], s[-1], len(s))).max() > PIECE_SNAP):
+                        continue
+                    out.append((a, ea, b, eb, m, bool(s[-1] < s[0])))
+    return out
+
+
 def _framed_indices(shape, edge):
     """Index grid of a net of `shape`, viewed in the canonical frame of `edge`."""
     idx = np.stack(np.meshgrid(np.arange(shape[0]), np.arange(shape[1]), indexing="ij"), -1)

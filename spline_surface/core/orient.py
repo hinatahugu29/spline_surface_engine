@@ -7,7 +7,7 @@ patch's u direction turns it over without changing its shape.
 """
 import numpy as np
 
-from .continuity import find_shared_edge
+from .continuity import find_shared_edge, partial_edges
 from .nurbs import eval_points
 
 _WALK = {'V0': 1, 'U1': 1, 'V1': -1, 'U0': -1}      # counter-clockwise walk along the canonical edge direction
@@ -79,6 +79,17 @@ def facing_flips(patches, tol_rel=0.01, root=0, pinned=()):
                       for key in ((i, ei), (j, ej)))
         for a, b in ((i, j), (j, i)):
             (weak if crowded else links)[a].append((b, differ))
+    # An edge that two or more patches each cover part of (a pipe's end, with a
+    # Fill Hole's corner quads on its halves) joins them like a plain seam: left
+    # out, the fill and the pipe each faced their own way and To Mesh turned the
+    # seam's faces against each other (test-13: a dark line, v0.94.6).
+    linked = {(i, j) for i, j, *_ in found}
+    for a, ea, b, eb, _, rev in partial_edges(patches, tol_rel):
+        if (min(a, b), max(a, b)) in linked:
+            continue
+        differ = not same_facing(ea, eb, rev)
+        links[a].append((b, differ))
+        links[b].append((a, differ))
     flips = [None] * n
     pinned = set(pinned)
     for start in [root] + list(range(n)):

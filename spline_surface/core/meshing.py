@@ -7,7 +7,7 @@ long side's edges can be split there and the seam welded shut.
 """
 import numpy as np
 
-from .continuity import find_shared_edge
+from .continuity import find_shared_edge, partial_edges
 from .nurbs import eval_points
 
 # Which direction's segment count an edge's sampling follows: V-edges run
@@ -92,6 +92,23 @@ def segment_counts(patches, resolution, rel_tol=1e-3, curve_detail=0):
         for d in (0, 1):
             r = find((i, d))
             best[r] = max(best.get(r, 0), c[d])
+    # A long edge with m equal pieces on it (the corner quads of a Fill Hole on a
+    # pipe's end) gets m times their count, so every piece vertex lands on one of
+    # its own: To Mesh stitched thin triangles there instead, and smooth shading
+    # showed the seam as a dark line (test-13, v0.94.6).
+    pieces = [(find((a, _EDGE_DIR[ea])), find((b, _EDGE_DIR[eb])), m)
+              for a, ea, b, eb, m, _ in partial_edges(patches, rel_tol)]
+    for _ in range(8):
+        changed = False
+        for ra, rb, m in pieces:
+            if ra == rb:
+                continue
+            n = min(512 // m, max(best[rb], -(-best[ra] // m)))
+            if best[rb] != n or best[ra] != m * n:
+                best[rb], best[ra] = n, m * n
+                changed = True
+        if not changed:
+            break
     return [(best[find((i, 0))], best[find((i, 1))]) for i in range(len(patches))]
 
 

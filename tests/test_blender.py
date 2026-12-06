@@ -1080,6 +1080,26 @@ def fill_pipe_cross():
     assert ripple < 2.0, ripple   # 0.79 (8.5 before)
     tops = [world_net(o)[0][..., 2].max() - base[2] for o in fills[True]]
     assert max(tops) < 1.1, tops      # the centre stays near the pipes' tops
+    # To Mesh (test-13, v0.94.6): each pipe end carries two corner quads, one on each
+    # half. The fills face like the pipes (half of which are turned over here), and
+    # the end gets twice the quads' count, so the seam welds as plain quads. Before,
+    # the fills kept their own facing, the seam's faces turned against each other
+    # (a dark line) and it was stitched with thin triangles.
+    import bmesh
+    from spline_surface.tomesh import weld_mesh
+    me, _ = weld_mesh("PXmesh", halves[True] + halves[False] + fills[True] + fills[False], 48)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    wrong = 0
+    for e in bm.edges:
+        if len(e.link_faces) == 2:
+            l1, l2 = (next(lp for lp in f.loops if lp.edge == e) for f in e.link_faces)
+            wrong += l1.vert == l2.vert
+    tris = sum(len(f.verts) == 3 for f in bm.faces)
+    print("pipe cross, To Mesh: wrong-way edges %d, triangles %d" % (wrong, tris))
+    assert wrong == 0 and tris == 0, (wrong, tris)
+    bm.free()
+    bpy.data.meshes.remove(me)
     for o in fills[True] + fills[False] + halves[True] + halves[False] + crotch:
         bpy.data.objects.remove(o)
 
