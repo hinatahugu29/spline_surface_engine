@@ -160,9 +160,12 @@ def curve_tangents(loop):
                 continue
             d /= ld
             # which half is inside: the neighbour edge leaves the corner into it at a
-            # real corner, the neighbour's own tangent does where the boundary runs on
+            # real corner, the neighbour's own tangent does where the boundary runs on.
+            # Summed, the two tied at a sharp corner whose curve halves it (a cut
+            # across an L, v0.94.7): the edge decides unless it runs on along the curve.
             away = -dEb if end == 0 else dEb
-            hint = away / max(np.linalg.norm(away), 1e-12) + tvec / max(np.linalg.norm(tvec), 1e-12)
+            away = away / max(np.linalg.norm(away), 1e-12)
+            hint = away if abs(np.dot(d, away)) > 0.2 else tvec
             if np.dot(d, hint) < 0:
                 d = -d
             ends.append((d * np.linalg.norm(tvec), _side_normal(loop[j - 1] if end == 0
@@ -1285,8 +1288,140 @@ def merge_smooth_corners(loop):
     return loop
 
 
+def _loop_ref(loop):
+    """The way a hole faces, from its patch sides: their normals summed as the loop
+    runs (the same way round for every side), then turned to face the way most
+    neighbours do. Summing the neighbours' own normals cancelled out where they
+    face different ways (the halves of test-11's pipes), and the star's centre
+    plane came out of a zero vector (the quads twisted around it)."""
+    ref, facing = np.zeros(3), 0.0
+    for s in loop:
+        if s[0][1] is None:
+            continue
+        v = _side_normal(s)
+        v = v / max(np.linalg.norm(v), 1e-12)
+        sign = s[2] if s[2] != 0.0 else 1.0
+        ref += sign * v
+        facing += 1.0 if sign > 0 else -1.0
+    return -ref if facing < 0 else ref
+
+
+CONCAVE_TURN = 30.0   # deg: a corner turning back by more than this is concave
+CONCAVE_SNAP = 0.12   # a cut landing this close (of the side's parameter) to a corner goes to it
+
+
+def _point_normal(side, t):
+    """Unit normal of a patch side's own surface at parameter t (None for a curve)."""
+    if side[0][1] is None:
+        return None
+    v = _side_normal(side, t)
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-12 else None
+
+
+def _concave_split(loop, ref):
+    """Two smaller loops, cut from the hole's most concave corner, or None.
+
+    Filled around one centre, a hole with a concave corner (an L) folds: the
+    corner quad there opens wider than 180 degrees and turns over (the bench's
+    L-shaped hole: normals 89 deg off). The cut runs from that corner along the
+    bisector of its opening to where it meets the far side, which is cut there
+    (or to a corner close by: an L is cut corner to corner into two four-sided
+    halves). Running straight on along one of the corner's sides instead left a
+    straight-through "corner" in one half, filled Radial and bulging. The cut is
+    a curve that leaves both ends in their surfaces' tangent planes; it is a
+    curve side of both halves, so with curve_tangents both meet G1 along it.
+    """
+    from .nurbs import basis_matrix as bm
+    N = len(loop)
+    if N < 4:
+        return None
+    n = ref / max(np.linalg.norm(ref), 1e-12)
+    if np.linalg.norm(ref) < 1e-12:
+        return None
+    ends = []
+    for (rows, k, _) in loop:
+        E = rows[0]
+        ends.append((bm(len(E), k, 0.0, 1)[0] @ E, bm(len(E), k, 1.0, 1)[0] @ E))
+    turns = []
+    for j in range(N):
+        a, b = ends[j - 1][1], ends[j][0]
+        turns.append(np.degrees(np.arctan2(np.dot(np.cross(a, b), n), np.dot(a, b))))
+    way = 1.0 if sum(turns) >= 0 else -1.0
+    j = int(np.argmin([way * t for t in turns]))
+    if way * turns[j] > -CONCAVE_TURN:
+        return None
+    c = loop[j][0][0][0]
+    samples = []
+    ts = np.linspace(0.0, 1.0, 65)
+    for (rows, k, _) in loop:
+        samples.append(bm(len(rows[0]), k, ts) @ rows[0])
+    flat = lambda v: v - np.dot(v, n) * n
+    best = None
+    a = flat(ends[j - 1][1])
+    b = flat(ends[j][0])
+    a, b = a / max(np.linalg.norm(a), 1e-12), b / max(np.linalg.norm(b), 1e-12)
+    for d in (a - b,):          # into the hole, halving the concave corner's opening
+        if np.linalg.norm(d) < 1e-9:
+            return None
+        d = d / np.linalg.norm(d)
+        side_dir = np.cross(n, d)
+        for i in range(N):
+            if i in (j, (j - 1) % N):
+                continue
+            P = samples[i] - c
+            x, y = P @ d, P @ side_dir
+            for q in range(len(ts) - 1):
+                if y[q] * y[q + 1] > 0 or (y[q] == y[q + 1]):
+                    continue
+                f = y[q] / (y[q] - y[q + 1])
+                dist = x[q] + f * (x[q + 1] - x[q])
+                if dist <= 1e-9:
+                    continue
+                if best is None or dist < best[0]:
+                    best = (dist, i, ts[q] + f * (ts[q + 1] - ts[q]), d)
+    if best is None:
+        return None
+    _, i, t, d = best
+    if t < CONCAVE_SNAP:
+        t = 0.0
+    elif t > 1.0 - CONCAVE_SNAP:
+        t = 1.0
+    side_i = loop[i]
+    h = bm(len(side_i[0][0]), side_i[1], t) @ side_i[0][0]
+    # the cut: a cubic leaving both ends in their surfaces' tangent planes
+    nc = _point_normal(loop[j], 0.0)
+    if nc is None:
+        nc = _point_normal(loop[j - 1], 1.0)
+    nh = _point_normal(side_i, t)
+    L = np.linalg.norm(h - c)
+    def tangent(normal):
+        v = d if normal is None else d - np.dot(d, normal) * normal
+        return v / max(np.linalg.norm(v), 1e-12) * L
+    m0, m1 = tangent(nc), tangent(nh)
+    u = np.linspace(0.0, 1.0, 33)[:, None]
+    pts = ((2 * u ** 3 - 3 * u ** 2 + 1) * c + (u ** 3 - 2 * u ** 2 + u) * m0
+           + (-2 * u ** 3 + 3 * u ** 2) * h + (u ** 3 - u ** 2) * m1)
+    cut, _ = side_from_curve(pts)
+    cut[0][0][0], cut[0][0][-1] = c, h
+    # the two halves, each running the same way round as the hole
+    after = [loop[(j + q) % N] for q in range((i - j) % N)]          # sides j .. i-1
+    before = [loop[(i + 1 + q) % N] for q in range((j - i - 1) % N)]  # sides i+1 .. j-1
+    if t <= 0.0:                     # the cut ends on the corner side i starts at
+        first, second = after + [_rev(cut)], [cut, side_i] + before
+    elif t >= 1.0:                   # ... or on the one it ends at
+        first, second = after + [side_i, _rev(cut)], [cut] + before
+    else:
+        first = after + [_sub_side(side_i, 0.0, t), _rev(cut)]
+        second = [cut, _sub_side(side_i, t, 1.0)] + before
+    if len(first) < 3 or len(second) < 3:
+        return None
+    return first, second
+
+
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
-                 quad=False, curve_planes=False, fair_inside=False):
+                 quad=False, curve_planes=False, fair_inside=False, split_concave=False,
+                 _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1310,6 +1445,9 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     for recipes made before it existed: their shape must not change.
     fair_inside: the corner quads' insides are smoothed past the sides' rows
     (quad_net's fair). Off for recipes made before it existed.
+    split_concave: a hole with a concave corner is first cut in two there
+    (_concave_split), each half filled on its own (Grid and Auto only). Off for
+    recipes made before it existed: their part count must not change.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1320,27 +1458,19 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     if patch_first[0][0][1] is None:
         raise ValueError("pick at least one patch edge (only curves: use Coons)")
     loop = order_loop(patch_first, tol)
+    if split_concave and layout in ('AUTO', 'GRID') and _depth < 4:
+        halves = _concave_split(loop, _loop_ref(loop))
+        if halves is not None:
+            return [part for half in halves
+                    for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
+                                             curve_planes, fair_inside, split_concave, _depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop
         loop = curve_tangents(loop)
         inferred = {id(s[0][0]) for s, b in zip(loop, before) if s[0][1] is not None and b[0][1] is None}
     # Which way the fill faces comes from the neighbours, even for G0.
-    # Summed as the loop runs (the same way round for every side), then turned to
-    # face the way most neighbours do: summing the neighbours' own normals cancelled
-    # out where they face different ways (the halves of test-11's pipes), and the
-    # star's centre plane came out of a zero vector (the quads twisted around it).
-    ref, facing = np.zeros(3), 0.0
-    for s in loop:
-        if s[0][1] is None:
-            continue
-        v = _side_normal(s)
-        v = v / max(np.linalg.norm(v), 1e-12)
-        sign = s[2] if s[2] != 0.0 else 1.0
-        ref += sign * v
-        facing += 1.0 if sign > 0 else -1.0
-    if facing < 0:
-        ref = -ref
+    ref = _loop_ref(loop)
     flat = continuity == 'G0'
     if flat:
         loop = [([rows[0], None, None], k, sign) for rows, k, sign in loop]

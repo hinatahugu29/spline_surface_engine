@@ -1,9 +1,9 @@
 {
- "version": "0.94.6",
- "date": "2026-12-06 22:38",
+ "version": "0.94.7",
+ "date": "2026-12-06 23:43",
  "cases": {
   "cross_equal": {
-   "fill_seconds": 0.257,
+   "fill_seconds": 0.343,
    "parts": 16,
    "seam_out": 0.325,
    "seam_in": 0.886,
@@ -14,7 +14,7 @@
    "mesh_normal": 1.92
   },
   "cross_unequal": {
-   "fill_seconds": 0.247,
+   "fill_seconds": 0.324,
    "parts": 16,
    "seam_out": 0.531,
    "seam_in": 1.059,
@@ -25,7 +25,7 @@
    "mesh_normal": 3.49
   },
   "tee": {
-   "fill_seconds": 0.169,
+   "fill_seconds": 0.22,
    "parts": 12,
    "seam_out": 0.28,
    "seam_in": 0.918,
@@ -36,7 +36,7 @@
    "mesh_normal": 1.97
   },
   "tee_thin_branch": {
-   "fill_seconds": 0.173,
+   "fill_seconds": 0.235,
    "parts": 12,
    "seam_out": 0.497,
    "seam_in": 0.961,
@@ -47,7 +47,7 @@
    "mesh_normal": 2.91
   },
   "y_120": {
-   "fill_seconds": 0.184,
+   "fill_seconds": 0.234,
    "parts": 12,
    "seam_out": 0.135,
    "seam_in": 0.514,
@@ -58,7 +58,7 @@
    "mesh_normal": 1.51
   },
   "y_60": {
-   "fill_seconds": 0.167,
+   "fill_seconds": 0.227,
    "parts": 12,
    "seam_out": 0.643,
    "seam_in": 1.268,
@@ -69,7 +69,7 @@
    "mesh_normal": 2.61
   },
   "corner_setback": {
-   "fill_seconds": 0.089,
+   "fill_seconds": 0.121,
    "parts": 6,
    "seam_out": 0.245,
    "seam_in": 0.007,
@@ -80,7 +80,7 @@
    "mesh_normal": 3.05
   },
   "saddle_square": {
-   "fill_seconds": 0.032,
+   "fill_seconds": 0.042,
    "parts": 1,
    "seam_out": 0.067,
    "seam_in": 0.0,
@@ -92,7 +92,7 @@
    "mesh_normal": 0.44
   },
   "saddle_hexagon": {
-   "fill_seconds": 0.114,
+   "fill_seconds": 0.136,
    "parts": 6,
    "seam_out": 0.063,
    "seam_in": 0.288,
@@ -104,7 +104,7 @@
    "mesh_normal": 0.44
   },
   "dome_pentagon": {
-   "fill_seconds": 0.094,
+   "fill_seconds": 0.111,
    "parts": 5,
    "seam_out": 0.036,
    "seam_in": 0.005,
@@ -116,7 +116,7 @@
    "mesh_normal": 0.78
   },
   "cylinder_slot": {
-   "fill_seconds": 0.033,
+   "fill_seconds": 0.029,
    "parts": 1,
    "seam_out": 0.0,
    "seam_in": 0.0,
@@ -128,16 +128,16 @@
    "mesh_normal": 0.84
   },
   "cylinder_l_shape": {
-   "fill_seconds": 0.114,
-   "parts": 6,
-   "seam_out": 1.364,
-   "seam_in": 0.226,
-   "gap": 2.9e-07,
-   "ripple": 162984.156,
-   "shape": 0.0323,
+   "fill_seconds": 0.059,
+   "parts": 2,
+   "seam_out": 0.381,
+   "seam_in": 0.58,
+   "gap": 9.3e-09,
+   "ripple": 1.478,
+   "shape": 0.00381,
    "mesh_wrong": 0,
-   "mesh_tris": 3,
-   "mesh_normal": 88.64
+   "mesh_tris": 1,
+   "mesh_normal": 0.53
   }
  }
 }

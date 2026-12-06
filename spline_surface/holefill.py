@@ -165,7 +165,8 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                 "edges": [p[1] for p in pairs],
                 "continuity": self.continuity, "tension": self.tension, "layout": self.layout,
                 "merge": True, "quad_cap": True, "curve_planes": True,
-                "fair_inside": True}
+                "fair_inside": True,
+                "split_concave": True}
 
     def execute(self, context):
         settings = context.scene.spline_surface
