@@ -1052,11 +1052,12 @@ def fill_pipe_cross():
     across = [r_ for r_ in rows if (r_["a"] in up and r_["b"] in down) or (r_["a"] in down and r_["b"] in up)]
     print("pipe cross, along the crotch curves:", [(r_["grade"], round(r_["angle"], 3)) for r_ in across])
     # the pipes' own halves meet at 0.23 deg here (a quintic is no exact circle) and
-    # the crotch planes follow them; the corner zones add a little (0.9 deg, was 88)
-    assert len(across) == 8 and all(r_["gap"] < 1e-6 and r_["angle"] < 1.0 for r_ in across), across
+    # the crotch planes follow them (88 deg before v0.94.4); the corner zones added
+    # up to 0.9 deg until the rows there reach as far as the crotch runs (v0.94.9)
+    assert len(across) == 8 and all(r_["gap"] < 1e-6 and r_["angle"] < 0.35 for r_ in across), across
     worst = max(r_["angle"] for r_ in rows)
     print("pipe cross, worst seam angle:", round(worst, 3))
-    assert worst < 1.0, [r_ for r_ in rows if r_["angle"] >= 1.0]
+    assert worst < 0.5, [r_ for r_ in rows if r_["angle"] >= 0.5]
     # no wrinkle inside the quads: where the rows carrying the pipes' slope met the
     # blend behind them, the mean curvature rippled in a line along the pipe's edge
     # (test-12, v0.94.5): its Laplacian on a 41 x 41 grid peaked at about 2.2

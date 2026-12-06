@@ -346,6 +346,42 @@ def _halves(side):
     return halves
 
 
+CORNER_REACH_LIMIT = 4.0  # _corner_reach scales a side's rows at a corner at most this much
+CORNER_REACH_COS = 0.2    # ... at corners opening within this cosine of a right angle (78-102 deg)
+
+
+def _corner_reach(side, alpha, other_speed, at_start):
+    """A half-side whose cross rows reach as far at the hole's corner as the other
+    half-side there runs along its edge (other_speed), fading back to its own
+    reach (alpha) at its middle end. The rows keep their direction (G1 stays);
+    the curvature rows scale with the square (so does G2).
+
+    A star's half-sides reach as far as from the side's middle to the centre. At
+    a right-angled corner the other half-side's edge is where those rows should
+    end up, and where it is much shorter (the crotch curve next to a thin pipe,
+    or in a 60 degree Y) the rows ran past it, were averaged with its own and
+    the quad rippled next to the corner (the bench's cross_unequal: ripple 10.1,
+    now 2.5; y_60: 10.0, now 3.9; the crotch seams 0.9 deg, now 0.23 deg,
+    v0.94.9). At wider or narrower corners (a hexagon's 120 degrees) the edges'
+    speeds do not say how far the rows should reach, and matching them only made
+    the seams worse there, so those are left as they are."""
+    rows, k, sign = side
+    E, T, A = rows[:3]
+    if T is None:
+        return side
+    n = len(E)
+    t_corner = basis_matrix(n, k, 0.0 if at_start else 1.0)[0] @ T
+    reach = alpha * np.linalg.norm(t_corner)
+    if reach < 1e-12 or other_speed < 1e-12:
+        return side
+    f0 = np.clip(other_speed / reach, 1.0 / CORNER_REACH_LIMIT, CORNER_REACH_LIMIT)
+    s = greville(n, k)
+    d = s if at_start else 1.0 - s          # 0 at the corner, 1 at the middle
+    w = (1.0 - d) ** 2 * (1.0 + 2.0 * d)    # smooth: flat at both ends
+    f = (1.0 + (f0 - 1.0) * w)[:, None]
+    return [E, T * f, None if A is None else A * f * f] + list(rows[3:]), k, sign
+
+
 def _spoke_fields(E, D0, X1, Y1):
     """Cross-derivative rows on the two sides of a spoke (quintic Bezier E, middle of
     a side -> centre), for a G1 join of the two quads at every point of it.
@@ -388,7 +424,7 @@ def _spoke_fields(E, D0, X1, Y1):
 
 
 def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=(),
-                fair=False, aim_curved=False):
+                fair=False, aim_curved=False, corner_reach=False):
     """One quad per corner of an N-sided loop, around a shared centre point.
 
     aim_flat: ids of the edge rows of sides whose cross tangent was inferred
@@ -400,7 +436,9 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
     aim_curved: a side with curvature rows aims along its second-order Taylor
     curve, not its tangent line. On a dome the tangent line runs above the
     surface, and the centre rose about twice as far as the dome does (the
-    bench's dome_pentagon: 8.5% of the hole's size above it, v0.94.8)."""
+    bench's dome_pentagon: 8.5% of the hole's size above it, v0.94.8).
+    corner_reach: at the hole's right-angled corners the half-sides' rows reach
+    as far as the edge they meet there runs (_corner_reach)."""
     N = len(loop)
     nc = ref if normal is None else normal
     nc = nc / max(np.linalg.norm(nc), 1e-12)
@@ -513,6 +551,16 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
         first = (halves[j][0][0][:3] + [alpha[j]], halves[j][0][1], halves[j][0][2])
         second = (halves[j - 1][1][0][:3] + [alpha[j - 1]], halves[j - 1][1][1],
                   halves[j - 1][1][2])
+        if corner_reach and not cusped:
+            # both meet at the hole's corner: the start of first, the end of second
+            Ef, kf = first[0][0], first[1]
+            Es, ks = second[0][0], second[1]
+            de_f = basis_matrix(len(Ef), kf, 0.0, 1)[0] @ Ef
+            de_s = basis_matrix(len(Es), ks, 1.0, 1)[0] @ Es
+            opening = np.dot(de_f, -de_s) / max(np.linalg.norm(de_f) * np.linalg.norm(de_s), 1e-24)
+            if abs(opening) < CORNER_REACH_COS:
+                first = _corner_reach(first, alpha[j], np.linalg.norm(de_s), True)
+                second = _corner_reach(second, alpha[j - 1], np.linalg.norm(de_f), False)
         spoke_j = ([Ej, Xj, zero, 1.0], 6, 0.0)      # m_j -> centre, pointing into quad j
         spoke_p = ([Ep, Yp, zero, 1.0], 6, 0.0)      # m_{j-1} -> centre, into quad j
         loop_j = [first, spoke_j, _rev(spoke_p), second]
@@ -1440,7 +1488,7 @@ def _concave_split(loop, ref):
 
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
-                 aim_curved=False, _depth=0):
+                 aim_curved=False, corner_reach=False, _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1469,6 +1517,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     recipes made before it existed: their part count must not change.
     aim_curved: the star's centre is aimed along the sides' curvature too
     (_star_quads). Off for recipes made before it existed.
+    corner_reach: the star's half-sides reach at right-angled corners as far as
+    the edge they meet (_corner_reach). Off for recipes made before it existed.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1485,7 +1535,7 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
             return [part for half in halves
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
                                              curve_planes, fair_inside, split_concave, aim_curved,
-                                             _depth + 1)]
+                                             corner_reach, _depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop
@@ -1542,10 +1592,11 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         centre, normal = grid
         normal = normal * (1.0 if np.dot(normal, ref) >= 0 else -1.0)
         nets = _star_quads(loop, ref, continuity, tension, centre=centre, normal=normal,
-                           aim_flat=inferred, fair=fair_inside, aim_curved=aim_curved)
+                           aim_flat=inferred, fair=fair_inside, aim_curved=aim_curved,
+                           corner_reach=corner_reach)
     else:
         nets = _star_quads(loop, ref, continuity, tension, aim_flat=inferred,
-                           fair=fair_inside, aim_curved=aim_curved)
+                           fair=fair_inside, aim_curved=aim_curved, corner_reach=corner_reach)
     return [(_orient(net, orders, ref), orders) for net, orders in nets]
 
 
