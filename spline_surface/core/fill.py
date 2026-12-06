@@ -388,7 +388,7 @@ def _spoke_fields(E, D0, X1, Y1):
 
 
 def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=(),
-                fair=False):
+                fair=False, aim_curved=False):
     """One quad per corner of an N-sided loop, around a shared centre point.
 
     aim_flat: ids of the edge rows of sides whose cross tangent was inferred
@@ -396,7 +396,11 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
     they headed flat for the middle, as before. A crotch curve's tangent stands
     upright, and aimed along it the centre rose (1.43 instead of about 1 over a
     junction of pipes of radius 1) and the quads folded around it.
-    fair: the quads' insides are smoothed past their sides' rows (quad_net)."""
+    fair: the quads' insides are smoothed past their sides' rows (quad_net).
+    aim_curved: a side with curvature rows aims along its second-order Taylor
+    curve, not its tangent line. On a dome the tangent line runs above the
+    surface, and the centre rose about twice as far as the dome does (the
+    bench's dome_pentagon: 8.5% of the hole's size above it, v0.94.8)."""
     N = len(loop)
     nc = ref if normal is None else normal
     nc = nc / max(np.linalg.norm(nc), 1e-12)
@@ -423,8 +427,23 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
             d = d / max(np.linalg.norm(d), 1e-12)
         aims.append(d)
     # Each middle "aims" at the centre along its cross tangent; average the aims.
+    def aim(side, m, d):
+        if aim_curved:
+            (E, T, A), k = side[0][:3], side[1]
+            if T is not None and A is not None:
+                n = len(E)
+                t_mid, a_mid = basis_matrix(n, k, 0.5)[0] @ T, basis_matrix(n, k, 0.5)[0] @ A
+                flat_t = t_mid - np.dot(t_mid, nc) * nc
+                to_c = c0 - m
+                to_c = to_c - np.dot(to_c, nc) * nc
+                if np.linalg.norm(flat_t) > 1e-12:
+                    # as far along the side's own parameter as the middle is from
+                    # the centre across the hole's plane
+                    s_ = np.linalg.norm(to_c) / np.linalg.norm(flat_t)
+                    return m + s_ * t_mid + 0.5 * s_ * s_ * a_mid
+        return m + d * np.linalg.norm(c0 - m)
     if centre is None:
-        aimed = [m + d * np.linalg.norm(c0 - m) for side, m, d in zip(loop, mids, aims)
+        aimed = [aim(side, m, d) for side, m, d in zip(loop, mids, aims)
                  if id(side[0][0]) not in aim_flat]
         centre = np.mean(aimed, axis=0)
         if cusped:
@@ -1421,7 +1440,7 @@ def _concave_split(loop, ref):
 
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
-                 _depth=0):
+                 aim_curved=False, _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1448,6 +1467,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     split_concave: a hole with a concave corner is first cut in two there
     (_concave_split), each half filled on its own (Grid and Auto only). Off for
     recipes made before it existed: their part count must not change.
+    aim_curved: the star's centre is aimed along the sides' curvature too
+    (_star_quads). Off for recipes made before it existed.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1463,7 +1484,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         if halves is not None:
             return [part for half in halves
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
-                                             curve_planes, fair_inside, split_concave, _depth + 1)]
+                                             curve_planes, fair_inside, split_concave, aim_curved,
+                                             _depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop
@@ -1520,10 +1542,10 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         centre, normal = grid
         normal = normal * (1.0 if np.dot(normal, ref) >= 0 else -1.0)
         nets = _star_quads(loop, ref, continuity, tension, centre=centre, normal=normal,
-                           aim_flat=inferred, fair=fair_inside)
+                           aim_flat=inferred, fair=fair_inside, aim_curved=aim_curved)
     else:
         nets = _star_quads(loop, ref, continuity, tension, aim_flat=inferred,
-                           fair=fair_inside)
+                           fair=fair_inside, aim_curved=aim_curved)
     return [(_orient(net, orders, ref), orders) for net, orders in nets]
 
 

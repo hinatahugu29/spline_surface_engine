@@ -1104,55 +1104,88 @@ def fill_pipe_cross():
         bpy.data.objects.remove(o)
 
 
-def fill_concave_l():
-    """An L-shaped hole (a concave corner) cut out of a cylinder, one strip patch
-    on each side (v0.94.7; the bench's cylinder_l_shape). Filled around one
-    centre it folded over at the concave corner (normals 89 deg off); now it is
-    cut from that corner, corner to corner, into two four-sided halves that lie on
-    the cylinder and meet along the cut."""
+def _strip_hole(poly, f, prefix):
+    """Strip patches (one per side, 0.6 wide) around a polygonal hole (2D corners,
+    counter-clockwise) cut out of the surface z = f(x, y). Returns (strips, picks)."""
     from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
     from spline_surface.core.bezier import bernstein
-    from spline_surface.core.nurbs import eval_points
-    from spline_surface.matching import measure_seams
     from spline_surface.recipe import raw_meta, store_meta
     t = np.linspace(0, 1, 15)
     pinv = np.linalg.pinv(bernstein(5, t))
-    f = lambda x, y: -0.3 * x * x
-    poly = [(-0.8, -0.8), (0.8, -0.8), (0.8, -0.1), (-0.1, -0.1), (-0.1, 0.8), (-0.8, 0.8)]
     strips, picks = [], []
-    for k in range(6):
-        a, b = np.array(poly[k]), np.array(poly[(k + 1) % 6])
+    for k in range(len(poly)):
+        a, b = np.array(poly[k]), np.array(poly[(k + 1) % len(poly)])
         d = (b - a) / np.linalg.norm(b - a)
         out = np.array([d[1], -d[0]])
         S, W = np.meshgrid(t, t, indexing="ij")
         X = a[0] + S * (b - a)[0] + 0.6 * W * out[0]
         Y = a[1] + S * (b - a)[1] + 0.6 * W * out[1]
         net = np.stack([pinv @ C @ pinv.T for C in (X, Y, f(X, Y))], -1)
-        cu = build_surface_data("LS%d" % k, net, 12, (6, 6), origin='centre')
+        cu = build_surface_data("%s%d" % (prefix, k), net, 12, (6, 6), origin='centre')
         ob = new_patch_object(cu.name, cu)
         bpy.context.collection.objects.link(ob)
         store_meta(ob, raw_meta(net, (6, 6)))
         strips.append(ob)
         picks.append("%s:V0" % ob.name)     # rows run along the side: V0 is the side itself
-    assert bpy.ops.spline_surface.fill_hole(picks=";".join(picks)) == {'FINISHED'}
-    fills = list(bpy.context.selected_objects)
-    assert len(fills) == 2, len(fills)
+    return strips, picks
+
+
+def _off_surface(fills, f):
+    """Largest |z - f(x, y)| over the fill's patches, and the steepest normal (deg off z)."""
+    from spline_surface.core.nurbs import eval_points
     g = np.linspace(0.0, 1.0, 21)
     a_, b_ = [x.ravel() for x in np.meshgrid(g, g, indexing='ij')]
-    off, turned = 0.0, 0.0
+    off, steep = 0.0, 0.0
     for o in fills:
         P, orders = world_net(o)
         p = eval_points(P, orders, a_, b_)
         off = max(off, float(np.abs(p[:, 2] - f(p[:, 0], p[:, 1])).max()))
         n = np.cross(eval_points(P, orders, a_, b_, 1, 0), eval_points(P, orders, a_, b_, 0, 1))
         n /= np.linalg.norm(n, axis=1, keepdims=True)
-        # every point faces the cylinder's way (the fold turned some over); the
-        # cylinder's normal stays within 45 deg of z here
-        turned = max(turned, float(np.degrees(np.arccos(np.clip(np.abs(n[:, 2]), 0, 1)).max())))
+        steep = max(steep, float(np.degrees(np.arccos(np.clip(np.abs(n[:, 2]), 0, 1)).max())))
+    return off, steep
+
+
+def fill_concave_l():
+    """An L-shaped hole (a concave corner) cut out of a cylinder, one strip patch
+    on each side (v0.94.7; the bench's cylinder_l_shape). Filled around one
+    centre it folded over at the concave corner (normals 89 deg off); now it is
+    cut from that corner, corner to corner, into two four-sided halves that lie on
+    the cylinder and meet along the cut."""
+    from spline_surface.matching import measure_seams
+    f = lambda x, y: -0.3 * x * x
+    poly = [(-0.8, -0.8), (0.8, -0.8), (0.8, -0.1), (-0.1, -0.1), (-0.1, 0.8), (-0.8, 0.8)]
+    strips, picks = _strip_hole(poly, f, "LS")
+    assert bpy.ops.spline_surface.fill_hole(picks=";".join(picks)) == {'FINISHED'}
+    fills = list(bpy.context.selected_objects)
+    assert len(fills) == 2, len(fills)
+    # every point faces the cylinder's way (the fold turned some over); the
+    # cylinder's normal stays within 45 deg of z here
+    off, turned = _off_surface(fills, f)
     rows = measure_seams({o.name: world_net(o) for o in strips + fills}, bpy.context.scene.spline_surface)
     worst = max(r_["angle"] for r_ in rows if "_fill" in r_["a"] or "_fill" in r_["b"])
     print("concave L: off the cylinder %.4f, steepest %.1f deg, worst seam %.3f deg" % (off, turned, worst))
     assert off < 0.02 and turned < 30.0 and worst < 1.0, (off, turned, worst)
+    for o in fills + strips:
+        bpy.data.objects.remove(o)
+
+
+def fill_dome_pentagon():
+    """A pentagon cut out of a dome (v0.94.8; the bench's dome_pentagon): the
+    centre of the five corner quads is aimed along the sides' curvature, not
+    their tangent lines, so the fill keeps to the dome (it rose 0.15 above it,
+    8.5% of the hole's size; now under 0.02)."""
+    import math
+    f = lambda x, y: -0.35 * (x * x + y * y)
+    poly = [(0.9 * math.cos(math.pi / 2 + 2 * math.pi * k / 5),
+             0.9 * math.sin(math.pi / 2 + 2 * math.pi * k / 5)) for k in range(5)]
+    strips, picks = _strip_hole(poly, f, "DP")
+    assert bpy.ops.spline_surface.fill_hole(picks=";".join(picks)) == {'FINISHED'}
+    fills = list(bpy.context.selected_objects)
+    assert len(fills) == 5, len(fills)
+    off, _ = _off_surface(fills, f)
+    print("dome pentagon: off the dome %.4f" % off)
+    assert off < 0.02, off
     for o in fills + strips:
         bpy.data.objects.remove(o)
 
@@ -3470,6 +3503,7 @@ def run():
     fill_rounded_rect()
     fill_pipe_cross()
     fill_concave_l()
+    fill_dome_pentagon()
     curve_shaping_ops()
     curve_attach_ends()
     curve_marks_and_panel()

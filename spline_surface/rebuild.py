@@ -145,6 +145,7 @@ def compute_fill(meta, settings):
                         curve_planes=meta.get("curve_planes", False),
                         fair_inside=meta.get("fair_inside", False),
                         split_concave=meta.get("split_concave", False),
+                        aim_curved=meta.get("aim_curved", False),
                         tol=settings.gap_tolerance * 0.1 * size + 1e-6,
                         layout=meta.get("layout", 'AUTO'))
 
