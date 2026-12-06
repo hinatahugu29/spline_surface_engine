@@ -143,6 +143,7 @@ def compute_fill(meta, settings):
                         merge=meta.get("merge", False),
                         quad=meta.get("quad_cap", False),
                         curve_planes=meta.get("curve_planes", False),
+                        fair_inside=meta.get("fair_inside", False),
                         tol=settings.gap_tolerance * 0.1 * size + 1e-6,
                         layout=meta.get("layout", 'AUTO'))
 

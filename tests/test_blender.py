@@ -1057,6 +1057,27 @@ def fill_pipe_cross():
     worst = max(r_["angle"] for r_ in rows)
     print("pipe cross, worst seam angle:", round(worst, 3))
     assert worst < 1.0, [r_ for r_ in rows if r_["angle"] >= 1.0]
+    # no wrinkle inside the quads: where the rows carrying the pipes' slope met the
+    # blend behind them, the mean curvature rippled in a line along the pipe's edge
+    # (test-12, v0.94.5): its Laplacian on a 41 x 41 grid peaked at about 2.2
+    from spline_surface.core.nurbs import eval_points
+    m = 41
+    g = np.linspace(0.0, 1.0, m)
+    a_, b_ = [x.ravel() for x in np.meshgrid(g, g, indexing='ij')]
+    ripple = 0.0
+    for o in fills[True] + fills[False]:
+        P, orders = world_net(o)
+        Su, Sv = eval_points(P, orders, a_, b_, 1, 0), eval_points(P, orders, a_, b_, 0, 1)
+        nrm = np.cross(Su, Sv)
+        nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+        E_, F_, G_ = (Su * Su).sum(1), (Su * Sv).sum(1), (Sv * Sv).sum(1)
+        L_, M_, N_ = [(eval_points(P, orders, a_, b_, du, dv) * nrm).sum(1)
+                      for du, dv in ((2, 0), (1, 1), (0, 2))]
+        H = ((E_ * N_ - 2 * F_ * M_ + G_ * L_) / (2 * (E_ * G_ - F_ * F_))).reshape(m, m)
+        lap = H[2:, 1:-1] + H[:-2, 1:-1] + H[1:-1, 2:] + H[1:-1, :-2] - 4 * H[1:-1, 1:-1]
+        ripple = max(ripple, float(np.abs(lap).max()))
+    print("pipe cross, curvature ripple:", round(ripple, 3))
+    assert ripple < 2.0, ripple   # 0.79 (8.5 before)
     tops = [world_net(o)[0][..., 2].max() - base[2] for o in fills[True]]
     assert max(tops) < 1.1, tops      # the centre stays near the pipes' tops
     for o in fills[True] + fills[False] + halves[True] + halves[False] + crotch:

@@ -189,7 +189,7 @@ def curve_tangents(loop):
 
 
 def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first=False,
-             inside=None, lead=None, cusp=False):
+             inside=None, lead=None, cusp=False, fair=False):
     """One patch from four loop-oriented sides (c0->c1, c1->c2, c2->c3, c3->c0).
 
     More points (min_points) keep the averaged corner zones small. With
@@ -203,6 +203,10 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
     cusp: near a corner opening less than CUSP_ANGLE, the sides' tangent rows reach
     at most CUSP_SHARE of the width between the two sides (holes with cusps only:
     the quad cap's narrow corners keep their exact G2 rows).
+    fair: smooth the inner points past the sides' rows (fair_net), keeping the
+    edges and the rows that carry G1 / G2. The rows reach in by the sides' own
+    slope while the Coons blend behind them knows nothing of it: a line of
+    wrinkle ran parallel to each side where the two met (test-12, v0.94.5).
     """
     s0, s1, s2, s3 = loop
     # Coons sides: bottom c0->c1, right c1->c2, top c3->c2, left c0->c3.
@@ -291,6 +295,19 @@ def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first
                 cnt[inner(j)] += w
         mask = cnt[..., 0] > 0
         net[mask] = acc[mask] / cnt[mask]
+    if fair:
+        from .fair import fair_net
+        fixed = np.zeros(net.shape[:2], bool)
+        for rows_, sl in ((B, lambda d: (slice(None), slice(0, d))),
+                          (Tp, lambda d: (slice(None), slice(-d, None))),
+                          (L, lambda d: (slice(0, d), slice(None))),
+                          (R, lambda d: (slice(-d, None), slice(None)))):
+            if continuity == 'G0' or rows_[1] is None:
+                depth = 1
+            else:
+                depth = 3 if (continuity == 'G2' and rows_[2] is not None) else 2
+            fixed[sl(depth)] = True
+        net = fair_net(net, fixed)
     return net, (ku, kv)
 
 
@@ -367,14 +384,16 @@ def _spoke_fields(E, D0, X1, Y1):
     return Xc, Yc
 
 
-def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=()):
+def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=(),
+                fair=False):
     """One quad per corner of an N-sided loop, around a shared centre point.
 
     aim_flat: ids of the edge rows of sides whose cross tangent was inferred
     (curve_tangents): they still leave along it, but the centre is placed as if
     they headed flat for the middle, as before. A crotch curve's tangent stands
     upright, and aimed along it the centre rose (1.43 instead of about 1 over a
-    junction of pipes of radius 1) and the quads folded around it."""
+    junction of pipes of radius 1) and the quads folded around it.
+    fair: the quads' insides are smoothed past their sides' rows (quad_net)."""
     N = len(loop)
     nc = ref if normal is None else normal
     nc = nc / max(np.linalg.norm(nc), 1e-12)
@@ -475,7 +494,10 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
         spoke_j = ([Ej, Xj, zero, 1.0], 6, 0.0)      # m_j -> centre, pointing into quad j
         spoke_p = ([Ep, Yp, zero, 1.0], 6, 0.0)      # m_{j-1} -> centre, into quad j
         loop_j = [first, spoke_j, _rev(spoke_p), second]
-        quads.append(quad_net(loop_j, continuity, tension, STAR_POINTS, g1_first=True, cusp=cusped))
+        quads.append(quad_net(loop_j, continuity, tension, STAR_POINTS, g1_first=True, cusp=cusped,
+                              # not in a hole with cusps: smoothed, the thin wedges
+                              # folded over (two faces turned in To Mesh)
+                              fair=fair and not cusped))
     return quads
 
 
@@ -1264,7 +1286,7 @@ def merge_smooth_corners(loop):
 
 
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
-                 quad=False, curve_planes=False):
+                 quad=False, curve_planes=False, fair_inside=False):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1286,6 +1308,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     curve_planes: curve sides between patch edges get a tangent plane from those
     edges (curve_tangents), so two fills sharing a curve meet G1 along it. Off
     for recipes made before it existed: their shape must not change.
+    fair_inside: the corner quads' insides are smoothed past the sides' rows
+    (quad_net's fair). Off for recipes made before it existed.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1366,9 +1390,10 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         centre, normal = grid
         normal = normal * (1.0 if np.dot(normal, ref) >= 0 else -1.0)
         nets = _star_quads(loop, ref, continuity, tension, centre=centre, normal=normal,
-                           aim_flat=inferred)
+                           aim_flat=inferred, fair=fair_inside)
     else:
-        nets = _star_quads(loop, ref, continuity, tension, aim_flat=inferred)
+        nets = _star_quads(loop, ref, continuity, tension, aim_flat=inferred,
+                           fair=fair_inside)
     return [(_orient(net, orders, ref), orders) for net, orders in nets]
 
 
