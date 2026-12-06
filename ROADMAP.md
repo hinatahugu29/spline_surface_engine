@@ -26,6 +26,15 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 |---|---|
 | 公開の手続き | 上の「公開の準備」のとおり（Blender Extensions への登録、マニフェストの `website`） |
 
+### Fill Hole のベンチで見えた弱点（v0.94.6、`tools/fill_bench.py`）
+
+| 穴 | 数値 | 内容 |
+|---|---|---|
+| `cylinder_l_shape`（L 字の穴、凹んだ角あり） | 法線のずれ 88.6°、さざ波 16万 | 中心点で分けた面が凹んだ角の向こうで折り返す。To Mesh に三角形が3枚 |
+| `dome_pentagon`（ドームにあけた5角形） | 元の面からのずれ 8.5% | Radial の中心の頂点が持ち上がりすぎ、ドームより高く盛り上がる |
+| `y_60`、`cross_unequal`（60° の Y 字、太さ違いの十字） | さざ波 10.7、10.1（同じ太さの十字は 3.1） | 非対称な穴で中心まわりの面がよれる |
+| `saddle_hexagon`（鞍形の6角形） | ずれ 1.0% | 小さいが、4辺（0.03%）に比べると大きい |
+
 ### Fill Hole の Quad Cap（形の質）
 
 数値は `tests/test_core.py` の `_tube_ring` の筒で測ったもの。Diagnose の基準は、角度 0.1° を超えると G0、曲率の差 2% を超えると G1。
@@ -75,6 +84,7 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 |---|---|
 | テストの一括実行 | `py tools/run_tests.py`（5本、`--no-gui` で画面つきを除く。Blender は環境変数 `BLENDER` か既定の場所） |
 | CI | `.github/workflows/tests.yml`：計算のテストと、Blender 5.0 のバックグラウンドのテスト（blender、sample、body）。push のたびに GitHub で走る |
+| Fill Hole のベンチ | `py tools/fill_bench.py`：12の穴（パイプの十字・T字・Y字、箱の角、鞍形・ドーム・円筒の穴）を埋めて測り、`bench/fill/report.html` にまとめる。基準は `tools/fill_bench_baseline.json`（v0.94.6 で記録） |
 | 形の回帰チェック | `tests/sample_snapshot.json`：サンプルを作り直した制御点を記録と比べる。形を変える修正のあとは `-- --update` で書き直す |
 | `rebuild.py` | 作り直しの計算と、作り方の登録（`@recipe("name")`）。新しい種類の面は登録だけで Live Update・Regenerate に乗る |
 | 分割 | `operators.py` → `creating.py`・`matching.py`・`extending.py`・`holefill.py`。`live.py` → `graph.py`（依存関係）・`links.py`（連続性と追従の変更）・`live.py`（作り直しとハンドラ） |

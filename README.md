@@ -140,6 +140,7 @@ Extend Edge で作った面は、選ぶと元の辺の中央にオレンジの�
 | 作業 | コマンド |
 |---|---|
 | 全部のテスト | `py tools/run_tests.py`（core・blender・sample・body・gui・modal。`--no-gui` で画面つきの2本を除く。Blender は環境変数 `BLENDER` か既定の場所）。GitHub では push のたびに core と Blender 5.0 の画面なしのテストが走る |
+| Fill Hole の比較（ベンチ） | `py tools/fill_bench.py`（十字・T字・Y字のパイプ、箱の角のフィレット、鞍形・ドーム・円筒にあけた穴など12の穴を埋めて、継ぎ目の角度・内側のさざ波・元の面からのずれ・To Mesh の向きと法線を測り、`bench/fill/report.html` にゼブラ画像と並べる。数値は `tools/fill_bench_baseline.json` と比べて、違う所に括弧で前の値を出す。`--no-render` で数値だけ、`--save-baseline` で基準を書き直す） |
 | 計算部分の単体テスト（Blender 不要） | `py tests/test_core.py` |
 | Blender 上での通しの確認（画面なしで実行） | `blender -b --factory-startup --python tests/test_blender.py`（最後に `ALL OK`） |
 | インストール用 ZIP の作成 | `py tools/build_zip.py [--out フォルダ ...]`（既定は `dist/`。`blender_manifest.toml` と `__init__.py` のバージョンが食い違っていると止まる） |
