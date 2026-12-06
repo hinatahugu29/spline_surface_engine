@@ -79,7 +79,8 @@
     <ul style="margin:0;padding-left:20px;">
       <li><strong>Extend Edge</strong>, <strong>Bridge Edges</strong>, <strong>Match Edge</strong> at G0, G1 or G2</li>
       <li><strong>Via curves</strong>: a bridge can pass through section curves on the way, and <strong>Insert Via Curve</strong> puts one on an existing bridge, so a bent pipe stays round</li>
-      <li><strong>Corner Fill</strong> and <strong>Fill Hole</strong> (edges that run straight on count as one side, so a filleted corner fills without folds)</li>
+      <li><strong>Corner Fill</strong> and <strong>Fill Hole</strong> (edges that run straight on count as one side, so a filleted corner fills without folds; an L-shaped hole is split at its inner corner instead of folding)</li>
+      <li><strong>Pipe junctions</strong>: join neighbouring pipes with crotch curves and Fill Hole the upper and lower half; the two halves meet smoothly along the shared curves, and To Mesh welds them to the pipes as plain quads</li>
       <li><strong>Quad Cap</strong>: Fill Hole closes a tube end (round, oval or rounded-rectangle) with a middle patch and patches around it, <strong>G2</strong> to the tube all round and no point where the patches pinch together, so it meshes into clean quads</li>
       <li><strong>Fillet</strong>: round creases with a chosen radius; corners where fillets meet are filled automatically</li>
       <li><strong>Flange</strong>: fold a rounded wall off an edge, then change its angle and depth later</li>
