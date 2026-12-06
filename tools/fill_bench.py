@@ -3,6 +3,7 @@
     py tools/fill_bench.py                       # every case, with zebra renders
     py tools/fill_bench.py cross_equal tee       # only these cases
     py tools/fill_bench.py --no-render           # numbers only (faster)
+    py tools/fill_bench.py --layout RADIAL       # every hole with this Layout (AUTO, GRID, RADIAL, QUAD)
     py tools/fill_bench.py --compare bench/fill/results_old.json
     py tools/fill_bench.py --save-baseline       # keep these numbers as the baseline
 
@@ -96,7 +97,8 @@ def run_in_blender():
     given = None
     if "--compare" in argv:
         compare = given = argv[argv.index("--compare") + 1]
-    wanted = [a for a in argv if not a.startswith("--") and a != given]
+    layout = argv[argv.index("--layout") + 1] if "--layout" in argv else 'AUTO'
+    wanted = [a for a in argv if not a.startswith("--") and a not in (given, layout)]
 
     spline_surface.register()
     scene = bpy.context.scene
@@ -266,15 +268,16 @@ def run_in_blender():
 
     # ------------------------------------------------------------ fillet corner
 
-    def corner_setback(r=0.5, setback=1.0, length=3.0):
+    def corner_setback(radii=(0.5, 0.5, 0.5), setback=1.0, length=3.0):
         """A box corner (the box fills x, y, z <= 0) rounded along its three edges
-        with radius r, each fillet stopping `setback` short of the corner. The
-        hole: the three fillets' end arcs, and between them on each face a
-        quarter circle (a curve) running on from the fillets' edges."""
+        (radii along x, y, z), each fillet stopping `setback` short of the corner.
+        The hole: the three fillets' end arcs, and between them on each face a
+        conic (a curve) running on from the fillets' edges (a quarter circle when
+        the two radii are equal)."""
         fillets = []
         frames = [(0, 1, 2), (1, 2, 0), (2, 0, 1)]      # (along, side a, side b)
         ends = []
-        for ax, sa, sb in frames:
+        for (ax, sa, sb), r in zip(frames, radii):
             phi = T * math.pi / 2
             t = -setback - length * T
             C = [None, None, None]
@@ -285,17 +288,18 @@ def run_in_blender():
             fillets.append(ob)
             p0 = np.zeros(3); p0[ax] = -setback; p0[sa] = 0.0; p0[sb] = -r
             p1 = np.zeros(3); p1[ax] = -setback; p1[sa] = -r; p1[sb] = 0.0
-            ends.append((ob, p0, p1))
+            ends.append((ob, p0, p1, ax))
         curves = []
         # face z = 0 holds fillet 0's edge (y = -r) and fillet 1's (x = -r) ...
         for k, (fa, fb) in enumerate(((0, 1), (1, 2), (2, 0))):
-            pa = ends[fa][2]                  # fillet fa's end on the shared face
-            pb = ends[fb][1]
-            # where the two fillets' edge lines cross on the face they share
-            corner = np.array([0.0 if abs(pa[c]) < 1e-9 and abs(pb[c]) < 1e-9 else -r
-                               for c in range(3)])
+            pa, ax_a = ends[fa][2], ends[fa][3]   # fillet fa's end on the shared face
+            pb, ax_b = ends[fb][1], ends[fb][3]
+            # where the two fillets' edge lines cross on the face they share: each
+            # line runs along its own fillet's axis
+            corner = np.zeros(3)
+            corner[ax_a], corner[ax_b] = pb[ax_a], pa[ax_b]
             curves.append(conic("Q%d" % k, pa, corner, pb, math.cos(math.pi / 4)))
-        picks = ["%s:%s" % (ob.name, nearest_edge(ob, p0, p1)) for ob, p0, p1 in ends]
+        picks = ["%s:%s" % (ob.name, nearest_edge(ob, p0, p1)) for ob, p0, p1, _ in ends]
         picks += ["%s:CURVE" % c.name for c in curves]
         return [picks], 2.0 * setback, None
 
@@ -307,6 +311,8 @@ def run_in_blender():
         "y_120": lambda: junction([90, 210, 330], [1, 1, 1]),
         "y_60": lambda: junction([0, 60, 210], [1, 1, 1]),
         "corner_setback": lambda: corner_setback(),
+        "corner_unequal": lambda: corner_setback((0.3, 0.5, 0.8), setback=1.2),
+        "corner_short_setback": lambda: corner_setback(setback=0.6),
         "saddle_square": lambda: surface_hole(regular(4, 0.9, math.pi / 4), saddle),
         "saddle_hexagon": lambda: surface_hole(regular(6, 0.9), saddle),
         "dome_pentagon": lambda: surface_hole(regular(5, 0.9, math.pi / 2), dome),
@@ -417,7 +423,7 @@ def run_in_blender():
             t0 = time.time()
             for picks in holes:
                 before = set(bpy.data.objects.keys())
-                res = bpy.ops.spline_surface.fill_hole(picks=";".join(picks))
+                res = bpy.ops.spline_surface.fill_hole(picks=";".join(picks), layout=layout)
                 if res != {'FINISHED'}:
                     raise RuntimeError("Fill Hole did not finish")
                 fills += [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]

@@ -1,9 +1,9 @@
 {
  "version": "0.94.9",
- "date": "2026-12-07 00:04",
+ "date": "2026-12-07 00:17",
  "cases": {
   "cross_equal": {
-   "fill_seconds": 0.256,
+   "fill_seconds": 0.428,
    "parts": 16,
    "seam_out": 0.28,
    "seam_in": 0.23,
@@ -14,7 +14,7 @@
    "mesh_normal": 1.8
   },
   "cross_unequal": {
-   "fill_seconds": 0.256,
+   "fill_seconds": 0.379,
    "parts": 16,
    "seam_out": 0.28,
    "seam_in": 0.277,
@@ -25,7 +25,7 @@
    "mesh_normal": 1.92
   },
   "tee": {
-   "fill_seconds": 0.164,
+   "fill_seconds": 0.295,
    "parts": 12,
    "seam_out": 0.28,
    "seam_in": 0.23,
@@ -36,7 +36,7 @@
    "mesh_normal": 1.73
   },
   "tee_thin_branch": {
-   "fill_seconds": 0.162,
+   "fill_seconds": 0.307,
    "parts": 12,
    "seam_out": 0.28,
    "seam_in": 0.27,
@@ -47,7 +47,7 @@
    "mesh_normal": 1.37
   },
   "y_120": {
-   "fill_seconds": 0.167,
+   "fill_seconds": 0.301,
    "parts": 12,
    "seam_out": 0.085,
    "seam_in": 0.23,
@@ -58,7 +58,7 @@
    "mesh_normal": 1.46
   },
   "y_60": {
-   "fill_seconds": 0.164,
+   "fill_seconds": 0.308,
    "parts": 12,
    "seam_out": 0.643,
    "seam_in": 0.301,
@@ -69,7 +69,7 @@
    "mesh_normal": 1.64
   },
   "corner_setback": {
-   "fill_seconds": 0.093,
+   "fill_seconds": 0.134,
    "parts": 6,
    "seam_out": 0.006,
    "seam_in": 0.006,
@@ -79,8 +79,30 @@
    "mesh_tris": 0,
    "mesh_normal": 3.55
   },
+  "corner_unequal": {
+   "fill_seconds": 0.162,
+   "parts": 6,
+   "seam_out": 0.01,
+   "seam_in": 0.163,
+   "gap": 1.8e-08,
+   "ripple": 4.309,
+   "mesh_wrong": 0,
+   "mesh_tris": 0,
+   "mesh_normal": 2.67
+  },
+  "corner_short_setback": {
+   "fill_seconds": 0.138,
+   "parts": 6,
+   "seam_out": 0.007,
+   "seam_in": 0.006,
+   "gap": 8.8e-09,
+   "ripple": 3.095,
+   "mesh_wrong": 0,
+   "mesh_tris": 0,
+   "mesh_normal": 6.76
+  },
   "saddle_square": {
-   "fill_seconds": 0.03,
+   "fill_seconds": 0.04,
    "parts": 1,
    "seam_out": 0.067,
    "seam_in": 0.0,
@@ -92,7 +114,7 @@
    "mesh_normal": 0.44
   },
   "saddle_hexagon": {
-   "fill_seconds": 0.116,
+   "fill_seconds": 0.161,
    "parts": 6,
    "seam_out": 0.062,
    "seam_in": 0.289,
@@ -104,7 +126,7 @@
    "mesh_normal": 0.45
   },
   "dome_pentagon": {
-   "fill_seconds": 0.093,
+   "fill_seconds": 0.165,
    "parts": 5,
    "seam_out": 0.098,
    "seam_in": 0.001,
@@ -116,7 +138,7 @@
    "mesh_normal": 0.54
   },
   "cylinder_slot": {
-   "fill_seconds": 0.031,
+   "fill_seconds": 0.059,
    "parts": 1,
    "seam_out": 0.0,
    "seam_in": 0.0,
@@ -128,7 +150,7 @@
    "mesh_normal": 0.84
   },
   "cylinder_l_shape": {
-   "fill_seconds": 0.05,
+   "fill_seconds": 0.113,
    "parts": 2,
    "seam_out": 0.381,
    "seam_in": 0.58,
@@ -137,7 +159,7 @@
    "shape": 0.00381,
    "mesh_wrong": 0,
    "mesh_tris": 1,
-   "mesh_normal": 0.54
+   "mesh_normal": 0.53
   }
  }
 }

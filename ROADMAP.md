@@ -35,6 +35,14 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 | ~~`y_60`、`cross_unequal`（60° の Y 字、太さ違いの十字）~~ | さざ波 10.0 → 3.9、10.1 → 2.5（同じ太さの十字も 3.1 → 2.5） | v0.94.9 で解決：直角の角で、パイプの列が短い股の辺を通り越していた。届く長さを隣の辺に合わせる |
 | `saddle_hexagon`（鞍形の6角形） | ずれ 1.0% → 0.72%（v0.94.8） | 小さいが、4辺（0.03%）に比べると大きい |
 
+### Fill Hole：箱の角（3本のフィレットが集まる穴）で分かったこと（v0.94.9）
+
+ベンチに `corner_unequal`（半径 0.3・0.5・0.8）と `corner_short_setback`（止める距離 0.6、半径 0.5）を足した。Layout は Grid（Auto が選ぶもの）が一番良く、Radial は継ぎ目が 1〜170° 折れる。短く止めた角では中心のまわりの曲がりがきつく（平均曲率 8.5、フィレットは 1）、To Mesh の法線が 6.8° ずれる。
+
+- 中心は3本のフィレットの稜線が出会う点（マイター）に置かれている。そこでは3本の稜線の法線がばらばらなので、中心のまわりで面が急に曲がる。
+- 中心を内側へ寄せる案を2つ試した（辺の法線のばらつきに比例して寄せる／中心で水平に着く曲線の高さにする）。どちらも短く止めた角で継ぎ目が壊れ（54.7°）、普通の角でも法線のずれが増えたので見送った。
+- 残る手は、中心まわりの面を1枚ずつでなく、まとめて1つの最適化で解くこと（xNURBS の考え方。辺の G1 の条件を同じ計算に入れる）。
+
 ### Fill Hole の Quad Cap（形の質）
 
 数値は `tests/test_core.py` の `_tube_ring` の筒で測ったもの。Diagnose の基準は、角度 0.1° を超えると G0、曲率の差 2% を超えると G1。
@@ -84,7 +92,7 @@ v0.87〜v0.89.9 では、Fill Hole の Quad Cap（筒の端を5枚で塞ぐ）�
 |---|---|
 | テストの一括実行 | `py tools/run_tests.py`（5本、`--no-gui` で画面つきを除く。Blender は環境変数 `BLENDER` か既定の場所） |
 | CI | `.github/workflows/tests.yml`：計算のテストと、Blender 5.0 のバックグラウンドのテスト（blender、sample、body）。push のたびに GitHub で走る |
-| Fill Hole のベンチ | `py tools/fill_bench.py`：12の穴（パイプの十字・T字・Y字、箱の角、鞍形・ドーム・円筒の穴）を埋めて測り、`bench/fill/report.html` にまとめる。基準は `tools/fill_bench_baseline.json`（v0.94.6 で記録） |
+| Fill Hole のベンチ | `py tools/fill_bench.py`：15の穴（パイプの十字・T字・Y字、箱の角、鞍形・ドーム・円筒の穴）を埋めて測り、`bench/fill/report.html` にまとめる。基準は `tools/fill_bench_baseline.json`（v0.94.6 で記録） |
 | 形の回帰チェック | `tests/sample_snapshot.json`：サンプルを作り直した制御点を記録と比べる。形を変える修正のあとは `-- --update` で書き直す |
 | `rebuild.py` | 作り直しの計算と、作り方の登録（`@recipe("name")`）。新しい種類の面は登録だけで Live Update・Regenerate に乗る |
 | 分割 | `operators.py` → `creating.py`・`matching.py`・`extending.py`・`holefill.py`。`live.py` → `graph.py`（依存関係）・`links.py`（連続性と追従の変更）・`live.py`（作り直しとハンドラ） |
