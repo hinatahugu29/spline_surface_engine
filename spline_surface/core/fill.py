@@ -2,7 +2,9 @@
 
 The boundary is taken exactly from the picked edges (G0). Across every patch
 edge the first one or two control rows follow that neighbour's Taylor
-expansion (G1/G2), as in Extend; curve sides only fix the position. Near the hole's corners two sides want the same
+expansion (G1/G2), as in Extend; curve sides fix the position, and (Fill Hole
+since v0.94.4) between patch edges also a tangent plane from them (curve_tangents),
+so two fills sharing a curve meet G1. Near the hole's corners two sides want the same
 control points; there they are averaged, so continuity is exact along each
 edge and approximate only in the corner zones. There the tangent rows (G1)
 win over the curvature rows (G2): a kink shows more than a curvature jump, and
@@ -116,6 +118,74 @@ def _side_normal(side, t=0.5):
     n = len(E)
     dE = basis_matrix(n, k, t, 1)[0] @ E
     return sign * np.cross(dE, basis_matrix(n, k, t)[0] @ T)
+
+
+def curve_tangents(loop):
+    """Give the curve sides between patch edges a tangent plane (G1 rows, no G2).
+
+    A curve side fixed only the position, so two fills sharing a curve (the
+    upper and lower half of a pipe junction, joined along the crotch curves
+    between the pipes) each met it at their own angle and folded there (88 deg
+    on test-11). Here the plane comes from the patch edges at the curve's ends:
+    at each end the neighbour's tangent plane is turned to contain the curve,
+    and along the curve it blends from one end's to the other's. Both fills
+    infer the same plane from the same corners, so they meet G1 without
+    knowing of each other; each takes the half pointing into its own hole.
+    The tangent's length blends between the neighbours' at the corners too,
+    so a side reaches as far as the patch edges next to it. A curve with no
+    patch edge at either end stays position only.
+    """
+    N = len(loop)
+    out = list(loop)
+    for j, (rows, k, sign) in enumerate(loop):
+        if rows[1] is not None:
+            continue
+        E = rows[0]
+        n = len(E)
+        ends = []
+        for end, (nb_rows, kb, sb) in ((0, loop[j - 1]), (1, loop[(j + 1) % N])):
+            Eb, Tb = nb_rows[0], nb_rows[1]
+            if Tb is None:
+                ends.append(None)
+                continue
+            tb = 1.0 if end == 0 else 0.0   # the previous side ends where this one starts
+            dEb = basis_matrix(len(Eb), kb, tb, 1)[0] @ Eb
+            tvec = basis_matrix(len(Tb), kb, tb)[0] @ Tb
+            dEc = basis_matrix(n, k, float(end), 1)[0] @ E
+            d = np.cross(np.cross(dEb, tvec), dEc)
+            ld = np.linalg.norm(d)
+            if ld < 1e-12 * max(np.linalg.norm(dEb) * np.linalg.norm(tvec)
+                                * np.linalg.norm(dEc), 1e-30):
+                ends.append(None)
+                continue
+            d /= ld
+            # which half is inside: the neighbour edge leaves the corner into it at a
+            # real corner, the neighbour's own tangent does where the boundary runs on
+            away = -dEb if end == 0 else dEb
+            hint = away / max(np.linalg.norm(away), 1e-12) + tvec / max(np.linalg.norm(tvec), 1e-12)
+            if np.dot(d, hint) < 0:
+                d = -d
+            ends.append((d * np.linalg.norm(tvec), _side_normal(loop[j - 1] if end == 0
+                                                                else loop[(j + 1) % N], tb)))
+        if ends[0] is None and ends[1] is None:
+            continue
+        if ends[0] is None:
+            ends[0] = ends[1]
+        if ends[1] is None:
+            ends[1] = ends[0]
+        s = greville(n, k)[:, None]
+        dE = basis_matrix(n, k, s[:, 0], 1) @ E
+        e = dE / np.maximum(np.linalg.norm(dE, axis=1, keepdims=True), 1e-12)
+        (d0, n0), (d1, n1) = ends
+        V = (1 - s) * d0 + s * d1
+        V -= (V * e).sum(1, keepdims=True) * e
+        size = (1 - s[:, 0]) * np.linalg.norm(d0) + s[:, 0] * np.linalg.norm(d1)
+        T = V / np.maximum(np.linalg.norm(V, axis=1, keepdims=True), 1e-12) * size[:, None]
+        mid = basis_matrix(n, k, 0.5, 1)[0] @ E
+        own = np.cross(mid, basis_matrix(n, k, 0.5)[0] @ T)
+        side_sign = 1.0 if np.dot(own, n0 + n1) >= 0 else -1.0
+        out[j] = ([E, T, None] + list(rows[3:]), k, side_sign)
+    return out
 
 
 def quad_net(loop, continuity='G2', tension=1.0, min_points=MIN_POINTS, g1_first=False,
@@ -297,8 +367,14 @@ def _spoke_fields(E, D0, X1, Y1):
     return Xc, Yc
 
 
-def _star_quads(loop, ref, continuity, tension, centre=None, normal=None):
-    """One quad per corner of an N-sided loop, around a shared centre point."""
+def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=()):
+    """One quad per corner of an N-sided loop, around a shared centre point.
+
+    aim_flat: ids of the edge rows of sides whose cross tangent was inferred
+    (curve_tangents): they still leave along it, but the centre is placed as if
+    they headed flat for the middle, as before. A crotch curve's tangent stands
+    upright, and aimed along it the centre rose (1.43 instead of about 1 over a
+    junction of pipes of radius 1) and the quads folded around it."""
     N = len(loop)
     nc = ref if normal is None else normal
     nc = nc / max(np.linalg.norm(nc), 1e-12)
@@ -317,9 +393,18 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None):
             d = c0 - mids[i]
             into[i] = d - np.dot(d, nc) * nc
     into = [d / max(np.linalg.norm(d), 1e-12) for d in into]
+    aims = []
+    for side, m, d in zip(loop, mids, into):
+        if id(side[0][0]) in aim_flat:
+            d = c0 - m
+            d = d - np.dot(d, nc) * nc
+            d = d / max(np.linalg.norm(d), 1e-12)
+        aims.append(d)
     # Each middle "aims" at the centre along its cross tangent; average the aims.
     if centre is None:
-        centre = np.mean([m + d * np.linalg.norm(c0 - m) for m, d in zip(mids, into)], axis=0)
+        aimed = [m + d * np.linalg.norm(c0 - m) for side, m, d in zip(loop, mids, aims)
+                 if id(side[0][0]) not in aim_flat]
+        centre = np.mean(aimed, axis=0)
         if cusped:
             # A hole with cusps (a triangle with sides curving in, between three
             # blends that meet tubes along their seam lines) is thin near its corners
@@ -1179,7 +1264,7 @@ def merge_smooth_corners(loop):
 
 
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
-                 quad=False):
+                 quad=False, curve_planes=False):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1198,6 +1283,9 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     existed: their part count must not change.
     quad: AUTO picks QUAD instead of RADIAL where it can (an outline without
     real corners, sides all of one kind). Off for recipes made before it existed.
+    curve_planes: curve sides between patch edges get a tangent plane from those
+    edges (curve_tangents), so two fills sharing a curve meet G1 along it. Off
+    for recipes made before it existed: their shape must not change.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1208,9 +1296,27 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     if patch_first[0][0][1] is None:
         raise ValueError("pick at least one patch edge (only curves: use Coons)")
     loop = order_loop(patch_first, tol)
+    inferred = ()
+    if curve_planes and continuity != 'G0':
+        before = loop
+        loop = curve_tangents(loop)
+        inferred = {id(s[0][0]) for s, b in zip(loop, before) if s[0][1] is not None and b[0][1] is None}
     # Which way the fill faces comes from the neighbours, even for G0.
-    normals = [_side_normal(s) for s in loop if s[0][1] is not None]
-    ref = np.sum([v / max(np.linalg.norm(v), 1e-12) for v in normals], axis=0)
+    # Summed as the loop runs (the same way round for every side), then turned to
+    # face the way most neighbours do: summing the neighbours' own normals cancelled
+    # out where they face different ways (the halves of test-11's pipes), and the
+    # star's centre plane came out of a zero vector (the quads twisted around it).
+    ref, facing = np.zeros(3), 0.0
+    for s in loop:
+        if s[0][1] is None:
+            continue
+        v = _side_normal(s)
+        v = v / max(np.linalg.norm(v), 1e-12)
+        sign = s[2] if s[2] != 0.0 else 1.0
+        ref += sign * v
+        facing += 1.0 if sign > 0 else -1.0
+    if facing < 0:
+        ref = -ref
     flat = continuity == 'G0'
     if flat:
         loop = [([rows[0], None, None], k, sign) for rows, k, sign in loop]
@@ -1259,9 +1365,10 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     elif grid is not None:
         centre, normal = grid
         normal = normal * (1.0 if np.dot(normal, ref) >= 0 else -1.0)
-        nets = _star_quads(loop, ref, continuity, tension, centre=centre, normal=normal)
+        nets = _star_quads(loop, ref, continuity, tension, centre=centre, normal=normal,
+                           aim_flat=inferred)
     else:
-        nets = _star_quads(loop, ref, continuity, tension)
+        nets = _star_quads(loop, ref, continuity, tension, aim_flat=inferred)
     return [(_orient(net, orders, ref), orders) for net, orders in nets]
 
 

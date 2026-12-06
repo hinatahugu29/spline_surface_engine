@@ -986,6 +986,83 @@ def split_curve_points():
     print("split curve points ok")
 
 
+def fill_pipe_cross():
+    """Four pipes crossing (test-11, v0.94.4): each pipe in an upper and a lower
+    half, half of them facing the other way, with crotch curves between the
+    pipes. The upper and the lower fill share the crotch curves: they meet G1
+    along them (they folded there, 88 deg), and the star's centre is not
+    twisted by the halves facing different ways."""
+    from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
+    from spline_surface.core.bezier import bernstein
+    from spline_surface.matching import measure_seams
+    from spline_surface.recipe import META_KEY, raw_meta, store_meta
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    base = (0.0, 0.0, 0.0)
+    halves = {True: [], False: []}
+    flips = {(0, True), (1, True), (2, False), (3, False)}
+    for q in range(4):
+        c, s_ = np.cos(q * np.pi / 2), np.sin(q * np.pi / 2)
+        for top in (True, False):
+            a = (t if top else 1 + t) * np.pi
+            lat, z = np.cos(a), np.sin(a)
+            along = 2.0 + 4.0 * t
+            A, L = along[None, :] + 0 * lat[:, None], lat[:, None] + 0 * along[None, :]
+            Z = z[:, None] + 0 * along[None, :]
+            X, Y = c * A - s_ * L, s_ * A + c * L
+            net = np.stack([pinv @ C @ pinv.T for C in (X + base[0], Y + base[1], Z + base[2])], -1)
+            # the fit misses the half circle's ends by about 2e-4: pin them, so the
+            # upper and lower halves (and the crotch curves) meet exactly there
+            for row, k_ in ((0, 0), (-1, -1)):
+                net[row] = np.stack([pinv @ C[k_] for C in (X + base[0], Y + base[1], Z + base[2])], -1)
+            if (q, top) in flips:
+                net = net[::-1]
+            name = "PX%d%s" % (q, "t" if top else "b")
+            cu = build_surface_data(name, net, 12, (6, 6), origin='centre')
+            ob = new_patch_object(name, cu)
+            bpy.context.collection.objects.link(ob)
+            store_meta(ob, raw_meta(net, (6, 6)))
+            halves[top].append(ob)
+    crotch = []
+    for q in range(4):
+        c, s_ = np.cos(q * np.pi / 2), np.sin(q * np.pi / 2)
+        rot = lambda x, y: (c * x - s_ * y, s_ * x + c * y, 0.0)   # local: float32 points
+        cu = bpy.data.curves.new("PXc%d" % q, 'CURVE')
+        cu.dimensions = '3D'
+        sp = cu.splines.new('NURBS')
+        sp.points.add(2)
+        for p_, (x, y), w in zip(sp.points, ((2, 1), (1, 1), (1, 2)), (1.0, 0.5 ** 0.5, 1.0)):
+            p_.co = rot(x, y) + (w,)
+        sp.order_u, sp.use_endpoint_u = 3, True
+        ob = bpy.data.objects.new(cu.name, cu)
+        ob.location = base
+        bpy.context.collection.objects.link(ob)
+        crotch.append(ob)
+    fills = {}
+    for top in (True, False):
+        picks = ["%s:V0" % o.name for o in halves[top]] + ["%s:CURVE" % o.name for o in crotch]
+        assert bpy.ops.spline_surface.fill_hole(picks=";".join(picks), continuity='G2')             == {'FINISHED'}
+        fills[top] = list(bpy.context.selected_objects)
+        assert len(fills[top]) == 8, len(fills[top])
+        assert json.loads(fills[top][0][META_KEY])["curve_planes"] is True
+    nets = {o.name: world_net(o) for o in halves[True] + halves[False] + fills[True] + fills[False]}
+    rows = measure_seams(nets, bpy.context.scene.spline_surface)
+    up = {o.name for o in fills[True]}
+    down = {o.name for o in fills[False]}
+    across = [r_ for r_ in rows if (r_["a"] in up and r_["b"] in down) or (r_["a"] in down and r_["b"] in up)]
+    print("pipe cross, along the crotch curves:", [(r_["grade"], round(r_["angle"], 3)) for r_ in across])
+    # the pipes' own halves meet at 0.23 deg here (a quintic is no exact circle) and
+    # the crotch planes follow them; the corner zones add a little (0.9 deg, was 88)
+    assert len(across) == 8 and all(r_["gap"] < 1e-6 and r_["angle"] < 1.0 for r_ in across), across
+    worst = max(r_["angle"] for r_ in rows)
+    print("pipe cross, worst seam angle:", round(worst, 3))
+    assert worst < 1.0, [r_ for r_ in rows if r_["angle"] >= 1.0]
+    tops = [world_net(o)[0][..., 2].max() - base[2] for o in fills[True]]
+    assert max(tops) < 1.1, tops      # the centre stays near the pipes' tops
+    for o in fills[True] + fills[False] + halves[True] + halves[False] + crotch:
+        bpy.data.objects.remove(o)
+
+
 def fill_rounded_rect():
     """Fill Hole on a tube whose outline runs straight and round in turns (a
     rounded rectangle: the curvature jumps where they meet): the Quad Cap is
@@ -3297,6 +3374,7 @@ def run():
     curve_points_keep_shape()
     split_curve_points()
     fill_rounded_rect()
+    fill_pipe_cross()
     curve_shaping_ops()
     curve_attach_ends()
     curve_marks_and_panel()

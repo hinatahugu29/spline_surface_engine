@@ -4,6 +4,7 @@
 
 | バージョン | 日付 | 内容 |
 |---|---|---|
+| 0.94.4 | 2026-12-06 | Fill Hole: a curve side between two patch edges takes its tangent plane from those edges, so two fills sharing a curve meet smoothly along it. Filling a pipe junction in an upper and a lower half, joined by crotch curves between the pipes, folded at the crotch (88 deg on test-11; now 0.3 deg). Also fixed: a fill around patches facing different ways (the halves of a pipe) twisted around its centre. Fills made before keep their shape. |
 | 0.94.3 | 2026-12-06 | Fill Hole: L switches the layout (Auto, Grid, Radial, Quad Cap) while picking, and the header shows it. The layout is remembered from the last run, so a Quad Cap set for a tube end left the next square hole impossible to fill without leaving the tool; now Enter on a hole the layout can't fill says why and keeps the tool open. |
 | 0.94.2 | 2026-12-06 | Flange on a moved or scaled patch: changing a value in the Adjust Last Operation panel (bottom left) no longer leaves the fold unrounded with "the edges are not coincident". The undo behind the panel reset the patch's world matrix until the next update, so the wall was built in the patch's local space; every tool now brings the matrices up to date before it runs. |
 | 0.94.1 | 2026-12-05 | Deleting a via curve no longer leaves its bridge failing ("Via curves missing"): the bridge is rebuilt without it, and on a pipe the other half's via curve at the same place is deleted too, so the side the halves share stays closed. With Live Update off, Regenerate drops the deleted curve. |
