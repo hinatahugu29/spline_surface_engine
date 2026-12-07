@@ -27,6 +27,8 @@ Fill Hole at its defaults (G2, Auto, Tension 1), then measured:
              the fill (G2), sampled from 10% to 90% along each seam (the very
              tips of a cusp have no normal), relative to the neighbour's
              curvature (or to 1 / the hole's size where that is flatter)
+  curv_in    the same between the fill's own patches (a ridge or a flat band along
+             the spokes of a fill split around a centre shows here)
   shape      holes cut out of a known surface: the fill's largest distance from
              that surface, relative to the hole's size (0 = it rebuilt the surface)
   mesh_wrong / mesh_tris / mesh_normal
@@ -486,11 +488,13 @@ def run_in_blender():
             row["parts"] = len(fills)
             nets = {o.name: world_net(o) for o in surrounding + fills}
             fill_names = {o.name for o in fills}
-            seam_out = seam_in = gap = curv_out = 0.0
+            seam_out = seam_in = gap = curv_out = curv_in = 0.0
             for r in measure_seams(nets, settings):
                 ina, inb = r["a"] in fill_names, r["b"] in fill_names
                 if ina and inb:
                     seam_in = max(seam_in, r["angle"])
+                    curv_in = max(curv_in, seam_curvature(*nets[r["a"]], r["edge_a"],
+                                                          *nets[r["b"]], r["edge_b"], size))
                 elif ina or inb:
                     seam_out = max(seam_out, r["angle"])
                     # sampled along the fill's edge: it may be a piece of the other's
@@ -504,6 +508,7 @@ def run_in_blender():
             row["seam_in"] = round(seam_in, 3)
             row["gap"] = float("%.2g" % (gap / size))
             row["curv_out"] = round(curv_out, 3)
+            row["curv_in"] = round(curv_in, 3)
             row["ripple"] = round(max(curvature_ripple(*nets[n], size) for n in fill_names), 3)
             if base is not None:
                 row["shape"] = float("%.3g" % shape_error(fills, base, size))
@@ -527,7 +532,7 @@ def run_in_blender():
     if compare and os.path.exists(compare):
         with open(compare, encoding="utf-8") as fh:
             old = json.load(fh).get("cases", {})
-    keys = ["parts", "seam_out", "seam_in", "gap", "curv_out", "ripple", "shape", "mesh_wrong",
+    keys = ["parts", "seam_out", "seam_in", "gap", "curv_out", "curv_in", "ripple", "shape", "mesh_wrong",
             "mesh_tris", "mesh_normal"]
 
     def cell(name, k):
