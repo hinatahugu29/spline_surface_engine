@@ -373,13 +373,17 @@ def partial_contact(Pa, Pb, tol, orders_a=None, orders_b=None, samples=41, dense
     orders_b = orders_b or bezier_orders(np.asarray(Pb))
     size = np.ptp(np.concatenate([ca, cb]), 0).max()
     t, td = np.linspace(0.0, 1.0, samples), np.linspace(0.0, 1.0, dense)
-    edges_b = {eb: _edge_samples(Pb, orders_b, eb, td) for eb in EDGES}
+    # positions only (their normals were never read: the other patch's normal is
+    # taken at the exact foot point below), and patch a's normals only for an
+    # edge that comes near: most pairs whose hulls touch have no contact (v0.95.5)
+    edges_b = {eb: eval_points(Pb, orders_b, *_EDGE_UV[eb](td)) for eb in EDGES}
     best = None
     for ea in EDGES:
-        pa, na, pinched = _edge_samples(Pa, orders_a, ea, t, pinch=True)
+        pa = eval_points(Pa, orders_a, *_EDGE_UV[ea](t))
         lo, hi = pa.min(0) - tol, pa.max(0) + tol
+        na = pinched = None
         for eb in EDGES:
-            pb, nb = edges_b[eb]
+            pb = edges_b[eb]
             if np.any(pb.max(0) < lo) or np.any(pb.min(0) > hi):
                 continue
             # distance to the edge itself (its fine polyline's segments), not to its samples
@@ -395,6 +399,8 @@ def partial_contact(Pa, Pb, tol, orders_a=None, orders_b=None, samples=41, dense
             length = np.linalg.norm(np.diff(pa[on], axis=0), axis=1).sum()
             if length < 0.05 * size:
                 continue
+            if na is None:
+                _, na, pinched = _edge_samples(Pa, orders_a, ea, t, pinch=True)
             # the other patch's normal at the exact foot point, not at its nearest sample:
             # on a tight fillet the normal turns about a degree between samples
             idx = np.arange(len(t))[on]
