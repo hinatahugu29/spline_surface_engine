@@ -1296,7 +1296,7 @@ def fill_pipe_cross_gaps():
             for s_ in (0.03, 0.05, 0.08):
                 band = max(band, abs(kcross(P, o_, 1.0 - s_, t_) - (k0 + (k30 - k0) * s_ / 0.3)))
     print("pipe cross from the ends: ridge beside the spokes %.3f" % band)
-    assert band < 1.5, band       # 0.80 (3.5 before)
+    assert band < 0.7, band       # 0.45 (0.80 in 0.95.1, 3.5 before)
     for o in halves[True] + halves[False]:
         if o.name.startswith("PG0"):
             o.location.x += 0.5          # pull the +x pipe out: its crotches stretch

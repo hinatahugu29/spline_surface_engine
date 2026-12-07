@@ -520,7 +520,7 @@ def _spoke_fields(E, D0, X1, Y1):
 
 
 def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=(),
-                fair=False, aim_curved=False, corner_reach=False):
+                fair=False, aim_curved=False, corner_reach=False, spoke_curv=False):
     # fair: False, True, or 'spaced' (quad_net's fair over the points' spacing)
     """One quad per corner of an N-sided loop, around a shared centre point.
 
@@ -640,6 +640,46 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
         Y1 = dirs[(i + 1) % N] * lengths[(i + 1) % N]   # into quad i+1: towards spoke i+1
         spokes.append((E,) + _spoke_fields(E, D0, X1, Y1))
 
+    spoke_rows = None
+    if spoke_curv and continuity == 'G2' and not cusped:
+        # Curvature across each spoke (v0.95.2). Flat across it (the zero rows used
+        # before) the patches had to swing from flat to the hole's own bending
+        # within a few rows beside it: a band of strong curvature, the bigger the
+        # more the hole bends (the bench's band: box corner of unequal radii 12.5).
+        # At the spoke's foot it is the side's own curvature along its edge (which
+        # is what crosses the spoke there); towards the centre it turns soon to the
+        # mean of all the feet, the same on both sides of the spoke (G2 across it).
+        def foot_curvature(i):
+            (E_, _, _), k_ = loop[i][0][:3], loop[i][1]
+            d1 = basis_matrix(len(E_), k_, 0.5, 1)[0] @ E_
+            d2 = basis_matrix(len(E_), k_, 0.5, 2)[0] @ E_
+            nrm = np.cross(d1, basis_matrix(6, 6, 0.0, 1)[0] @ spokes[i][0])
+            nrm /= max(np.linalg.norm(nrm), 1e-12)
+            if np.dot(nrm, nc) < 0:
+                nrm = -nrm
+            return float(np.dot(d2, nrm)) / max(float(np.dot(d1, d1)), 1e-24)
+        feet = [foot_curvature(i) for i in range(N)]
+        k_centre = float(np.mean(feet))
+        g6 = greville(6, 6)
+        spoke_rows = []
+        for i in range(N):
+            E_, X_, Y_ = spokes[i]
+            dE = basis_matrix(6, 6, g6, 1) @ E_
+            AX, AY = np.zeros_like(X_), np.zeros_like(Y_)
+            for q in range(6):
+                nrm = np.cross(dE[q], X_[q])
+                if np.linalg.norm(nrm) < 1e-12:
+                    nrm = np.cross(dE[q], Y_[q])
+                nrm /= max(np.linalg.norm(nrm), 1e-12)
+                if np.dot(nrm, nc) < 0:
+                    nrm = -nrm
+                # leaves the foot's value soon: a crotch's concave edge is not what
+                # the patches beside it bend like a little way in (the unequal cross)
+                w = 1.0 - (1.0 - g6[q]) ** 2
+                kq = (1.0 - w) * feet[i] + w * k_centre
+                AX[q] = kq * np.dot(X_[q], X_[q]) * nrm
+                AY[q] = kq * np.dot(Y_[q], Y_[q]) * nrm
+            spoke_rows.append((AX, AY))
     quads = []
     for j in range(N):
         Ej, Xj, _ = spokes[j]
@@ -658,8 +698,10 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
             if abs(opening) < CORNER_REACH_COS:
                 first = _corner_reach(first, alpha[j], np.linalg.norm(de_s), True)
                 second = _corner_reach(second, alpha[j - 1], np.linalg.norm(de_f), False)
-        spoke_j = ([Ej, Xj, zero, 1.0], 6, 0.0)      # m_j -> centre, pointing into quad j
-        spoke_p = ([Ep, Yp, zero, 1.0], 6, 0.0)      # m_{j-1} -> centre, into quad j
+        aj = zero if spoke_rows is None else spoke_rows[j][0]
+        ap = zero if spoke_rows is None else spoke_rows[j - 1][1]
+        spoke_j = ([Ej, Xj, aj, 1.0], 6, 0.0)      # m_j -> centre, pointing into quad j
+        spoke_p = ([Ep, Yp, ap, 1.0], 6, 0.0)      # m_{j-1} -> centre, into quad j
         loop_j = [first, spoke_j, _rev(spoke_p), second]
         quads.append(quad_net(loop_j, continuity, tension, STAR_POINTS, g1_first=True, cusp=cusped,
                               # not in a hole with cusps: smoothed, the thin wedges
@@ -1586,7 +1628,7 @@ def _concave_split(loop, ref):
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
                  aim_curved=False, corner_reach=False, cusp_smooth=False, close_gaps=False,
-                 fair_spaced=False, _depth=0):
+                 fair_spaced=False, spoke_curv=False, _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1621,6 +1663,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     (quad_net). Off for recipes made before it existed.
     fair_spaced: fair_inside over the control points' own spacing (no ridge along
     the spokes). Off for recipes made before it existed.
+    spoke_curv: the star's spokes carry a curvature across them (_star_quads)
+    instead of none. Off for recipes made before it existed.
     close_gaps: picked edges that leave gaps are joined by gap curves
     (chain_with_gaps) instead of failing with "do not form a closed loop".
     Returns [(net, orders)].
@@ -1643,7 +1687,7 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
                                              curve_planes, fair_inside, split_concave, aim_curved,
                                              corner_reach, cusp_smooth, False, fair_spaced,
-                                             _depth + 1)]
+                                             spoke_curv, _depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop
@@ -1702,10 +1746,11 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         normal = normal * (1.0 if np.dot(normal, ref) >= 0 else -1.0)
         nets = _star_quads(loop, ref, continuity, tension, centre=centre, normal=normal,
                            aim_flat=inferred, fair=star_fair, aim_curved=aim_curved,
-                           corner_reach=corner_reach)
+                           corner_reach=corner_reach, spoke_curv=spoke_curv)
     else:
         nets = _star_quads(loop, ref, continuity, tension, aim_flat=inferred,
-                           fair=star_fair, aim_curved=aim_curved, corner_reach=corner_reach)
+                           fair=star_fair, aim_curved=aim_curved, corner_reach=corner_reach,
+                           spoke_curv=spoke_curv)
     return [(_orient(net, orders, ref), orders) for net, orders in nets]
 
 
