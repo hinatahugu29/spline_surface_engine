@@ -78,6 +78,11 @@ def partial_edges(patches, rel_tol=1e-3):
     flat = [np.asarray(n).reshape(-1, 3) for n, _ in patches]
     boxes = [(f.min(0), f.max(0)) for f in flat]
     sizes = [float(np.ptp(f, axis=0).max()) for f in flat]
+    # every edge sampled once (not once per pair of patches, v0.95.4)
+    longs = [{e: _edge_curve(P, o, e, t_long) for e in EDGES} for P, o in patches]
+    shorts = [{e: _edge_curve(P, o, e, t_short) for e in EDGES} for P, o in patches]
+    lengths = [{e: float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum()) for e, c in L.items()}
+               for L in longs]
     for a, (Pa, oa) in enumerate(patches):
         for b, (Pb, ob) in enumerate(patches):
             if a == b:
@@ -87,11 +92,11 @@ def partial_edges(patches, rel_tol=1e-3):
             if np.any(lo_a - tol > hi_b) or np.any(lo_b - tol > hi_a):
                 continue
             for ea in EDGES:
-                ca = _edge_curve(Pa, oa, ea, t_long)
-                if np.linalg.norm(np.diff(ca, axis=0), axis=1).sum() <= tol:
+                ca = longs[a][ea]
+                if lengths[a][ea] <= tol:
                     continue
                 for eb in EDGES:
-                    cb = _edge_curve(Pb, ob, eb, t_short)
+                    cb = shorts[b][eb]
                     if np.linalg.norm(cb[-1] - cb[0]) <= tol:
                         continue
                     d = np.linalg.norm(cb[:, None] - ca[None], axis=2)
