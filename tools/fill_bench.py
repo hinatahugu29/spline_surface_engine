@@ -29,6 +29,11 @@ Fill Hole at its defaults (G2, Auto, Tension 1), then measured:
              curvature (or to 1 / the hole's size where that is flatter)
   curv_in    the same between the fill's own patches (a ridge or a flat band along
              the spokes of a fill split around a centre shows here)
+  band       a ridge along the fill's own seams (the spokes of a fill split around
+             a centre): how far the curvature across a seam, just beside it
+             (3% to 8% of the patch in), strays from the line between its value
+             on the seam and 30% in, times the hole's size. 0 is a smooth profile;
+             test-11 filled from the pipe ends showed about 4
   shape      holes cut out of a known surface: the fill's largest distance from
              that surface, relative to the hole's size (0 = it rebuilt the surface)
   mesh_wrong / mesh_tris / mesh_normal
@@ -398,6 +403,26 @@ def run_in_blender():
         kb = kb * np.sign((na * nb).sum(1))           # the same side up for both
         return float((np.abs(ka - kb) / np.maximum(np.abs(kb), 1.0 / size)).max())
 
+    def seam_band(P, o, e, size):
+        """The band measure along one edge of a fill patch (see the docstring)."""
+        worst = 0.0
+        for t in np.linspace(0.2, 0.8, 7):
+            ks = []
+            for s_ in (0.0, 0.03, 0.05, 0.08, 0.3):
+                u, v = {"U0": (s_, t), "U1": (1 - s_, t), "V0": (t, s_), "V1": (t, 1 - s_)}[e]
+                Su = eval_points(P, o, [u], [v], 1, 0)[0]
+                Sv = eval_points(P, o, [u], [v], 0, 1)[0]
+                along = Sv if e[0] == "U" else Su
+                n = np.cross(Su, Sv)
+                n /= max(np.linalg.norm(n), 1e-12)
+                k, _ = normal_curvature(P, o, np.array([u]), np.array([v]), np.cross(n, along)[None])
+                ks.append(float(k[0]))
+            k0, k30 = ks[0], ks[-1]
+            for s_, k in zip((0.03, 0.05, 0.08), ks[1:4]):
+                line = k0 + (k30 - k0) * s_ / 0.3
+                worst = max(worst, abs(k - line) * size)
+        return worst
+
     def mesh_checks(obs):
         me, _ = weld_mesh("bench_mesh", obs, 48)
         bm = bmesh.new()
@@ -488,13 +513,15 @@ def run_in_blender():
             row["parts"] = len(fills)
             nets = {o.name: world_net(o) for o in surrounding + fills}
             fill_names = {o.name for o in fills}
-            seam_out = seam_in = gap = curv_out = curv_in = 0.0
+            seam_out = seam_in = gap = curv_out = curv_in = band = 0.0
             for r in measure_seams(nets, settings):
                 ina, inb = r["a"] in fill_names, r["b"] in fill_names
                 if ina and inb:
                     seam_in = max(seam_in, r["angle"])
                     curv_in = max(curv_in, seam_curvature(*nets[r["a"]], r["edge_a"],
                                                           *nets[r["b"]], r["edge_b"], size))
+                    band = max(band, seam_band(*nets[r["a"]], r["edge_a"], size),
+                               seam_band(*nets[r["b"]], r["edge_b"], size))
                 elif ina or inb:
                     seam_out = max(seam_out, r["angle"])
                     # sampled along the fill's edge: it may be a piece of the other's
@@ -509,6 +536,7 @@ def run_in_blender():
             row["gap"] = float("%.2g" % (gap / size))
             row["curv_out"] = round(curv_out, 3)
             row["curv_in"] = round(curv_in, 3)
+            row["band"] = round(band, 3)
             row["ripple"] = round(max(curvature_ripple(*nets[n], size) for n in fill_names), 3)
             if base is not None:
                 row["shape"] = float("%.3g" % shape_error(fills, base, size))
@@ -532,7 +560,7 @@ def run_in_blender():
     if compare and os.path.exists(compare):
         with open(compare, encoding="utf-8") as fh:
             old = json.load(fh).get("cases", {})
-    keys = ["parts", "seam_out", "seam_in", "gap", "curv_out", "curv_in", "ripple", "shape", "mesh_wrong",
+    keys = ["parts", "seam_out", "seam_in", "gap", "curv_out", "curv_in", "band", "ripple", "shape", "mesh_wrong",
             "mesh_tris", "mesh_normal"]
 
     def cell(name, k):
