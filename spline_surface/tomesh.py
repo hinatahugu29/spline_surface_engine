@@ -50,8 +50,16 @@ def _split_ngons(bm):
     """
     import bmesh
     cuts = 0
+    # the faces still to cut, kept as a list: looking for the next one among all
+    # faces after every cut took most of To Mesh's time on the body sample (v0.95.5)
+    todo = [f for f in bm.faces if len(f.verts) > 4]
     for _ in range(10 * len(bm.faces) + 10):
-        face = next((f for f in bm.faces if len(f.verts) > 4), None)
+        face = None
+        while todo:
+            f = todo.pop()
+            if f.is_valid and len(f.verts) > 4:
+                face = f
+                break
         if face is None:
             break
         loops = list(face.loops)
@@ -86,9 +94,10 @@ def _split_ngons(bm):
         if j is None:
             j = (best_i + n // 2) % n
         try:
-            bmesh.utils.face_split(face, loops[best_i].vert, loops[j].vert)
+            new_face, _ = bmesh.utils.face_split(face, loops[best_i].vert, loops[j].vert)
         except (ValueError, RuntimeError):
             break
+        todo += [f for f in (face, new_face) if f is not None and f.is_valid and len(f.verts) > 4]
         cuts += 1
     return cuts
 

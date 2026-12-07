@@ -40,6 +40,11 @@ def find_shared_edge(Pa, Pb, tol, orders_a=None, orders_b=None, samples=16):
     within `tol` of each other. `reversed` means the edges run in opposite
     directions.
     """
+    # control hulls apart by more than tol: no edge can lie on another (each
+    # surface lies within its control points). Skips most pairs at once (v0.95.5)
+    ca_, cb_ = np.asarray(Pa).reshape(-1, 3), np.asarray(Pb).reshape(-1, 3)
+    if np.any(ca_.min(0) - tol > cb_.max(0)) or np.any(cb_.min(0) - tol > ca_.max(0)):
+        return None
     t = np.linspace(0.0, 1.0, samples)
 
     def collapsed(c):  # a patch edge squeezed to a point (pole of a cap, corner fill)
@@ -83,6 +88,7 @@ def partial_edges(patches, rel_tol=1e-3):
     shorts = [{e: _edge_curve(P, o, e, t_short) for e in EDGES} for P, o in patches]
     lengths = [{e: float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum()) for e, c in L.items()}
                for L in longs]
+    eboxes = [{e: (c.min(0), c.max(0)) for e, c in L.items()} for L in longs]
     for a, (Pa, oa) in enumerate(patches):
         for b, (Pb, ob) in enumerate(patches):
             if a == b:
@@ -95,8 +101,12 @@ def partial_edges(patches, rel_tol=1e-3):
                 ca = longs[a][ea]
                 if lengths[a][ea] <= tol:
                     continue
+                lo_e, hi_e = eboxes[a][ea]
                 for eb in EDGES:
                     cb = shorts[b][eb]
+                    # this edge's own box apart from the other edge's points: skip
+                    if np.any(lo_e - 4 * tol > cb.max(0)) or np.any(cb.min(0) - 4 * tol > hi_e):
+                        continue
                     if np.linalg.norm(cb[-1] - cb[0]) <= tol:
                         continue
                     d = np.linalg.norm(cb[:, None] - ca[None], axis=2)
