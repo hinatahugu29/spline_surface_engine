@@ -20,7 +20,9 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
     bl_description = ("Fill a hole bounded by patch edges (and curves). Click the edges "
                       "around it, then Enter. Four sides give one patch, other counts "
                       "one patch per side around a centre, a smooth outline (a tube end) five patches (more where "
-                      "straight runs meet arcs). L: layout (Auto, Grid, Radial, Quad Cap)")
+                      "straight runs meet arcs). Gaps between the picked edges are joined by "
+                      "curves (the crotches between pipes). L: layout (Auto, Grid, Radial, Quad Cap), "
+                      "G: close gaps")
     bl_options = {'REGISTER', 'UNDO'}
 
     picks: bpy.props.StringProperty(
@@ -33,6 +35,10 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
     tension: bpy.props.FloatProperty(
         name="Tension", default=1.0, min=0.05, max=3.0,
         description="How far the neighbours' tangents reach into the fill")
+    close_gaps: bpy.props.BoolProperty(
+        name="Close Gaps", default=True,
+        description="Where the picked edges leave gaps (the end edges of crossing pipes), "
+                    "join them with curves that run on from the patches there (G)")
     layout: bpy.props.EnumProperty(
         name="Layout", default='AUTO',
         items=[('AUTO', "Auto", "Quad Cap for a smooth outline, Radial when only some corners "
@@ -68,8 +74,9 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
     def _header(self, context):
         context.area.header_text_set(
             "Fill Hole: click the edges around the hole (%d picked)   Enter: fill   C: %s   "
-            "L: layout %s   Wheel: tension %.2f%s   Esc/RMB: cancel"
-            % (len(self._chosen), self.continuity, LAYOUT_TEXT[self.layout], self.tension,
+            "L: layout %s   G: gaps %s   Wheel: tension %.2f%s   Esc/RMB: cancel"
+            % (len(self._chosen), self.continuity, LAYOUT_TEXT[self.layout],
+               "closed" if self.close_gaps else "off", self.tension,
                "   E: %s" % pick.KIND_TEXT[self._kind] if pick.has_both(self._edges) else ""))
 
     def _rehover(self, context):
@@ -127,6 +134,10 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
             self.layout = LAYOUTS[(LAYOUTS.index(self.layout) + 1) % len(LAYOUTS)]
             self._header(context)
             self._update_preview(context)
+        elif event.type == 'G' and event.value == 'PRESS':
+            self.close_gaps = not self.close_gaps
+            self._header(context)
+            self._update_preview(context)
         elif event.type == 'C' and event.value == 'PRESS':
             order = ['G0', 'G1', 'G2']
             self.continuity = order[(order.index(self.continuity) + 1) % 3]
@@ -167,7 +178,7 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                 "merge": True, "quad_cap": True, "curve_planes": True,
                 "fair_inside": True,
                 "split_concave": True,
-                "aim_curved": True,
+                "aim_curved": True, "close_gaps": self.close_gaps,
                 "corner_reach": True,
                 "cusp_smooth": True}
 

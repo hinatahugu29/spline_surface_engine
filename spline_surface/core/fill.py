@@ -102,6 +102,89 @@ def order_loop(sides, tol):
     return loop
 
 
+GAP_ALONG = 0.2   # a gap curve leaves along the patch's next edge if that heads this much to the other end
+
+
+def _gap_end(side, at_end, chord):
+    """Which way a gap curve leaves a side's end: along the patch's edge that
+    meets the side there (a pipe half's seam line, shared with the other half,
+    so both halves' fills find the same curve), or else along the chord laid
+    into the patch's tangent plane there; along the chord for a curve side."""
+    (E, T, _), k = side[0][:3], side[1]
+    t = 1.0 if at_end else 0.0
+    c = chord / max(np.linalg.norm(chord), 1e-12)
+    if T is None:
+        return c
+    n = len(E)
+    nxt = basis_matrix(n, k, t)[0] @ T                 # the next edge's direction, out of the patch
+    ln = np.linalg.norm(nxt)
+    if ln > 1e-12 and np.dot(nxt / ln, c) > GAP_ALONG:
+        return nxt / ln
+    normal = np.cross(basis_matrix(n, k, t, 1)[0] @ E, nxt)
+    nn = np.linalg.norm(normal)
+    if nn < 1e-12:
+        return c
+    normal /= nn
+    d = c - np.dot(c, normal) * normal
+    return d / max(np.linalg.norm(d), 1e-12)
+
+
+def gap_side(p0, d0, p1, d1):
+    """A curve side (position only) from p0 leaving along d0 to p1 arriving along
+    d1: a cubic whose handles make a circular arc where the turn is planar and
+    the two ends are alike, raised to the fill's order. The same for both ways
+    round, so two fills sharing a gap get the same curve."""
+    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+    chord = np.linalg.norm(p1 - p0)
+    turn = math.acos(max(-1.0, min(1.0, float(np.dot(d0, d1)))))
+    if turn < 1e-3:
+        h = chord / 3.0
+    else:
+        radius = chord / (2.0 * math.sin(0.5 * turn))
+        h = 4.0 / 3.0 * math.tan(0.25 * turn) * radius
+    cubic = np.array([p0, p0 + h * d0, p1 - h * d1, p1])
+    return [elevate_curve(cubic, 5), None, None], 6, 0.0
+
+
+def chain_with_gaps(sides, tol):
+    """order_loop that bridges gaps: the sides are chained by their nearest ends,
+    and where the next end is farther than tol a gap curve (gap_side) is put in
+    between, leaving each side's end the way the patch there runs on. Picking
+    the end edges of crossing pipes is then enough: the crotch curves between
+    them are made here (v0.95.0). Returns (loop, number of gap curves)."""
+    rest = list(sides)
+    loop = [rest.pop(0)]
+    gaps = 0
+
+    def bridge(a, b):
+        """Gap curve from the end of side a to the start of side b."""
+        pa, pb = a[0][0][-1], b[0][0][0]
+        chord = pb - pa
+        d0 = _gap_end(a, True, chord)
+        d1 = -_gap_end(b, False, -chord)
+        return gap_side(pa, d0, pb, d1)
+    while rest:
+        end = loop[-1][0][0][-1]
+        best = None
+        for i, (rows, k, sign) in enumerate(rest):
+            for rev in (False, True):
+                start = rows[0][-1] if rev else rows[0][0]
+                d = np.linalg.norm(start - end)
+                if best is None or d < best[0]:
+                    best = (d, i, rev)
+        d, i, rev = best
+        side = rest.pop(i)
+        side = _rev(side) if rev else side
+        if d > tol:
+            loop.append(bridge(loop[-1], side))
+            gaps += 1
+        loop.append(side)
+    if np.linalg.norm(loop[-1][0][0][-1] - loop[0][0][0][0]) > tol:
+        loop.append(bridge(loop[-1], loop[0]))
+        gaps += 1
+    return loop, gaps
+
+
 def _taylor_rows(P0, T, A, n, k, alpha, continuity):
     """Second and third control rows from a clamped start: S' = alpha T, S'' = alpha^2 A."""
     d1 = basis_matrix(n, k, 0.0, 1)[0]
@@ -1498,7 +1581,8 @@ def _concave_split(loop, ref):
 
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
-                 aim_curved=False, corner_reach=False, cusp_smooth=False, _depth=0):
+                 aim_curved=False, corner_reach=False, cusp_smooth=False, close_gaps=False,
+                 _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1531,6 +1615,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     the edge they meet (_corner_reach). Off for recipes made before it existed.
     cusp_smooth: a four-sided hole with cusps caps its sides' reach smoothly
     (quad_net). Off for recipes made before it existed.
+    close_gaps: picked edges that leave gaps are joined by gap curves
+    (chain_with_gaps) instead of failing with "do not form a closed loop".
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1540,14 +1626,17 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     patch_first = sorted(sides, key=lambda s: s[0][1] is None)
     if patch_first[0][0][1] is None:
         raise ValueError("pick at least one patch edge (only curves: use Coons)")
-    loop = order_loop(patch_first, tol)
+    if close_gaps and _depth == 0:
+        loop, _ = chain_with_gaps(patch_first, tol)
+    else:
+        loop = order_loop(patch_first, tol)
     if split_concave and layout in ('AUTO', 'GRID') and _depth < 4:
         halves = _concave_split(loop, _loop_ref(loop))
         if halves is not None:
             return [part for half in halves
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
                                              curve_planes, fair_inside, split_concave, aim_curved,
-                                             corner_reach, cusp_smooth, _depth + 1)]
+                                             corner_reach, cusp_smooth, False, _depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop

@@ -1215,6 +1215,78 @@ def _off_surface(fills, f):
     return off, steep
 
 
+def fill_pipe_cross_gaps():
+    """The pipe cross again, but only the pipes' end edges picked (v0.95.0):
+    Fill Hole makes the crotch curves itself (close_gaps), leaving each pipe end
+    along the pipe's seam line, so the upper and the lower fill (picked apart)
+    find the same curves and meet along them; moving a pipe rebuilds the fills
+    and their crotch curves with it (Live Update), since they are part of the
+    fills' recipes and not objects of their own."""
+    from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
+    from spline_surface.core.bezier import bernstein
+    from spline_surface.matching import measure_seams
+    from spline_surface.recipe import META_KEY, raw_meta, store_meta
+    settings = bpy.context.scene.spline_surface
+    live_was = settings.live_update
+    settings.live_update = True
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    halves = {True: [], False: []}
+    for q in range(4):
+        c, s_ = np.cos(q * np.pi / 2), np.sin(q * np.pi / 2)
+        for top in (True, False):
+            a = (t if top else 1 + t) * np.pi
+            lat, z = np.cos(a), np.sin(a)
+            along = 2.0 + 4.0 * t
+            A, L = along[None, :] + 0 * lat[:, None], lat[:, None] + 0 * along[None, :]
+            Z = z[:, None] + 0 * along[None, :]
+            X, Y = c * A - s_ * L, s_ * A + c * L
+            net = np.stack([pinv @ C @ pinv.T for C in (X, Y, Z)], -1)
+            for row, k_ in ((0, 0), (-1, -1)):
+                net[row] = np.stack([pinv @ C[k_] for C in (X, Y, Z)], -1)
+            if (q % 2 == 1) == top:
+                net = net[::-1]
+            name = "PG%d%s" % (q, "t" if top else "b")
+            cu = build_surface_data(name, net, 12, (6, 6), origin='centre')
+            ob = new_patch_object(name, cu)
+            bpy.context.collection.objects.link(ob)
+            store_meta(ob, raw_meta(net, (6, 6)))
+            halves[top].append(ob)
+    fills = {}
+    for top in (True, False):
+        before = set(bpy.data.objects.keys())
+        assert bpy.ops.spline_surface.fill_hole(
+            picks=";".join("%s:V0" % o.name for o in halves[top])) == {'FINISHED'}
+        fills[top] = [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]
+        assert len(fills[top]) == 8, len(fills[top])
+        assert json.loads(fills[top][0][META_KEY])["close_gaps"] is True
+    up, down = {o.name for o in fills[True]}, {o.name for o in fills[False]}
+
+    def seams():
+        nets = {o.name: world_net(o) for o in halves[True] + halves[False] + fills[True] + fills[False]}
+        rows = measure_seams(nets, settings)
+        across = [r_ for r_ in rows if (r_["a"] in up and r_["b"] in down) or (r_["a"] in down and r_["b"] in up)]
+        outer = [r_ for r_ in rows if (r_["a"] in up | down) != (r_["b"] in up | down)]
+        return across, outer, max(r_["angle"] for r_ in rows)
+    across, outer, worst = seams()
+    print("pipe cross from the ends: %d crotch seams (gap %.1e, %.3f deg), %d pipe seams, worst %.3f deg"
+          % (len(across), max(r_["gap"] for r_ in across), max(r_["angle"] for r_ in across),
+             len(outer), worst))
+    assert len(across) == 8 and all(r_["gap"] < 1e-5 and r_["angle"] < 0.35 for r_ in across), across
+    assert len(outer) == 16 and worst < 0.5, (len(outer), worst)
+    for o in halves[True] + halves[False]:
+        if o.name.startswith("PG0"):
+            o.location.x += 0.5          # pull the +x pipe out: its crotches stretch
+    bpy.context.view_layer.update()
+    across, outer, worst = seams()
+    print("after moving a pipe: %d crotch seams (gap %.1e), %d pipe seams (gap %.1e)"
+          % (len(across), max(r_["gap"] for r_ in across), len(outer), max(r_["gap"] for r_ in outer)))
+    assert len(across) == 8 and len(outer) == 16 and max(r_["gap"] for r_ in outer) < 1e-5
+    for o in fills[True] + fills[False] + halves[True] + halves[False]:
+        bpy.data.objects.remove(o)
+    settings.live_update = live_was
+
+
 def fill_concave_l():
     """An L-shaped hole (a concave corner) cut out of a cylinder, one strip patch
     on each side (v0.94.7; the bench's cylinder_l_shape). Filled around one
@@ -3590,6 +3662,7 @@ def run():
     split_curve_points()
     fill_rounded_rect()
     fill_pipe_cross()
+    fill_pipe_cross_gaps()
     fill_concave_l()
     fill_dome_pentagon()
     curve_shaping_ops()
