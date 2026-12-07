@@ -103,22 +103,46 @@ def add_points(net, orders, step):
 
 # ---------------------------------------------------------------- fair
 
-def _fairing_rows(nu, nv):
-    """Sparse rows (as dense index/coefficient lists) of the second differences."""
+def _fairing_rows(nu, nv, gu=None, gv=None):
+    """Sparse rows (as dense index/coefficient lists) of the second differences.
+
+    With gu, gv (each point's parameter, the Greville abscissae) they are divided
+    differences: the control points of a clamped spline crowd near its ends, and
+    plain differences there read as bending that the surface does not have, so
+    fairing straightened the rows next to every edge and left a band of strong
+    curvature beside them (the spokes of a fill split around a centre, v0.95.1).
+    Each row is scaled to the size a plain difference has in the middle."""
     rows = []
+
+    def second(g, i):
+        h0, h1 = g[i] - g[i - 1], g[i + 1] - g[i]
+        mid = 0.5 * (h0 + h1)
+        return 1.0 / (h0 * mid), -(1.0 / h0 + 1.0 / h1) / mid, 1.0 / (h1 * mid)
+    hu = None if gu is None else np.median(np.diff(gu))
+    hv = None if gv is None else np.median(np.diff(gv))
     for i in range(nu):
         for j in range(nv):
             if 0 < i < nu - 1:
-                rows.append([((i - 1, j), 1.0), ((i, j), -2.0), ((i + 1, j), 1.0)])
+                if gu is None:
+                    a, b, c = 1.0, -2.0, 1.0
+                else:
+                    a, b, c = [x * hu * hu for x in second(gu, i)]
+                rows.append([((i - 1, j), a), ((i, j), b), ((i + 1, j), c)])
             if 0 < j < nv - 1:
-                rows.append([((i, j - 1), 1.0), ((i, j), -2.0), ((i, j + 1), 1.0)])
+                if gv is None:
+                    a, b, c = 1.0, -2.0, 1.0
+                else:
+                    a, b, c = [x * hv * hv for x in second(gv, j)]
+                rows.append([((i, j - 1), a), ((i, j), b), ((i, j + 1), c)])
             if i < nu - 1 and j < nv - 1:
                 w = np.sqrt(2.0)  # the twist counts twice in the thin-plate energy
+                if gu is not None:
+                    w = w * hu * hv / ((gu[i + 1] - gu[i]) * (gv[j + 1] - gv[j]))
                 rows.append([((i, j), w), ((i + 1, j), -w), ((i, j + 1), -w), ((i + 1, j + 1), w)])
     return rows
 
 
-def fair_net(net, fixed, strength=1.0):
+def fair_net(net, fixed, strength=1.0, spacing=None):
     """Smooth the free control points, leaving `fixed` ones (bool mask) as they are.
 
     Minimises the squared second differences of the net (a thin-plate-like
@@ -133,7 +157,7 @@ def fair_net(net, fixed, strength=1.0):
         return net.copy()
     index = -np.ones((nu, nv), int)
     index[free] = np.arange(int(free.sum()))
-    rows = _fairing_rows(nu, nv)
+    rows = _fairing_rows(nu, nv, *(spacing or (None, None)))
     A = np.zeros((len(rows), int(free.sum())))
     b = np.zeros((len(rows), 3))
     for r, row in enumerate(rows):

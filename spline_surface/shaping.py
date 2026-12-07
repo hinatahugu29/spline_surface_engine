@@ -60,7 +60,11 @@ class SS_OT_fair(bpy.types.Operator):
             fixed = pinned.copy()
             if self.keep_boundary:
                 fixed[[0, -1]] = fixed[:, [0, -1]] = True
-            new = fair_net(net, fixed, self.strength)
+            # the points' own spacing (Greville): plain differences bent the rows
+            # next to the edges of a patch with more points than its order (v0.95.1)
+            from .core.fill import greville
+            new = fair_net(net, fixed, self.strength,
+                           spacing=(greville(net.shape[0], orders[0]), greville(net.shape[1], orders[1])))
             size = max(float(np.ptp(net.reshape(-1, 3), axis=0).max()), 1e-12)
             worst = max(worst, float(np.abs(new - net).max()) / size)
             if not _write_in_place(ob, new, orders):

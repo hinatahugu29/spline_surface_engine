@@ -1,0 +1,206 @@
+diff --git a/spline_surface/core/fill.py b/spline_surface/core/fill.py
+index c600ebd..365218f 100644
+--- a/spline_surface/core/fill.py
++++ b/spline_surface/core/fill.py
+@@ -516,6 +516,185 @@ def _spoke_fields(E, D0, X1, Y1):
+     return Xc, Yc
+ 
+ 
++def _kato_reference(loop, centre, nc, tension, power=3):
++    """A smooth surface over the whole hole, as a function on a regular N-gon
++    (domain point -> 3D point): every side's ribbon (its edge carried inward
++    along its cross tangent and curvature) blended with Kato's weights, which
++    give each side its own ribbon on it (position, slope and, with power 3,
++    curvature). Side i lies on the N-gon's edge from vertex i to i+1."""
++    N = len(loop)
++    import os as _os
++    if _os.environ.get("FILL_REF_PROJ"):
++        # the hole's own corners, laid flat on its plane (centre at the origin)
++        e1 = loop[0][0][0][0] - centre
++        e1 = e1 - np.dot(e1, nc) * nc
++        e1 /= max(np.linalg.norm(e1), 1e-12)
++        e2 = np.cross(nc, e1)
++        V = np.array([[np.dot(rows[0][0] - centre, e1), np.dot(rows[0][0] - centre, e2)]
++                      for rows, _, _ in loop])
++        area = 0.5 * np.sum(V[:, 0] * np.roll(V[:, 1], -1) - np.roll(V[:, 0], -1) * V[:, 1])
++        if area < 0:
++            V[:, 1] = -V[:, 1]
++        apothem = 1.0
++    else:
++        ang = np.pi / 2 + 2 * np.pi * np.arange(N) / N
++        V = np.stack([np.cos(ang), np.sin(ang)], 1)
++        apothem = np.cos(np.pi / N)
++    data = []
++    for i, ((rows, k, sign)) in enumerate(loop):
++        E, T, A = rows[:3]
++        mid = basis_matrix(len(E), k, 0.5)[0] @ E
++        L = np.linalg.norm(centre - mid) if apothem != 1.0 else 1.0
++        data.append((E, T, A, k, L))
++
++    def evaluate(P):
++        P = np.atleast_2d(P)
++        M = len(P)
++        ds = np.zeros((M, N))
++        ribbons = np.zeros((M, N, 3))
++        for i in range(N):
++            a, b = V[i], V[(i + 1) % N]
++            e = b - a
++            inward = np.array([-e[1], e[0]]) / np.linalg.norm(e)
++            if np.dot(-a, inward) < 0:
++                inward = -inward
++            s_ = np.clip(((P - a) @ e) / (e @ e), 0.0, 1.0)
++            d_ = np.maximum((P - a) @ inward, 0.0)
++            ds[:, i] = d_
++            E, T, A, k, L = data[i]
++            n = len(E)
++            pos = basis_matrix(n, k, s_) @ E
++            r = pos
++            if T is not None:
++                Tv = basis_matrix(n, k, s_) @ T
++                tl = np.maximum(np.linalg.norm(Tv, axis=1, keepdims=True), 1e-12)
++                reach = (d_ / apothem * L * tension)[:, None]
++                r = r + reach * Tv / tl
++                if A is not None:
++                    Av = basis_matrix(n, k, s_) @ A
++                    r = r + 0.5 * reach ** 2 * Av / tl ** 2
++            ribbons[:, i] = r
++        # Kato: w_i = prod_{j != i} d_j^p / sum_k prod_{j != k} d_j^p
++        dp = np.maximum(ds, 1e-12) ** power
++        prod_all = np.prod(dp, axis=1, keepdims=True)
++        w = prod_all / dp
++        w /= w.sum(axis=1, keepdims=True)
++        return (w[..., None] * ribbons).sum(1)
++    return evaluate, V
++
++
++def _reference_refit(quads, depths, loop, centre, nc, tension, samples=31, smooth=1e-3):
++    """Refit the star's corner quads to one smooth reference surface over the
++    hole (_kato_reference), keeping the rows that carry each hole side's
++    continuity. The spokes (shared by two quads) and the centre are fitted once
++    from the reference and shared, so the quads meet G0 exactly and, both
++    following the same smooth surface, nearly G1 (v0.95.1 trial)."""
++    from .fair import _fairing_rows
++    N = len(quads)
++    ref, V = _kato_reference(loop, centre, nc, tension)
++    Mid = [(V[i] + V[(i + 1) % N]) / 2 for i in range(N)]
++    O = np.zeros(2)
++    nets = [np.array(q[0], float) for q in quads]
++    (nu, nv) = nets[0].shape[:2]
++    ku, kv = quads[0][1]
++    if any(n_.shape[:2] != (nu, nv) for n_ in nets) or nu != nv or ku != kv:
++        return quads
++    n, k = nu, ku
++    t = np.linspace(0.0, 1.0, samples)
++    B = basis_matrix(n, k, t)
++    c_ref = ref(O[None])[0]
++    # spokes: spoke j is quad j's net[-1, :] and quad j+1's net[:, -1], m_j -> centre
++    spokes = []
++    for j in range(N):
++        d_fix = depths[j][0]
++        seg = Mid[j][None] + t[:, None] * (O - Mid[j])[None]
++        target = ref(seg)
++        Pfix = nets[j][-1, :].copy()
++        Pfix[-1] = c_ref
++        free = np.ones(n, bool)
++        free[:d_fix] = False
++        free[-1] = False
++        rhs = target - B[:, ~free] @ Pfix[~free]
++        sol = np.linalg.lstsq(B[:, free], rhs, rcond=None)[0]
++        Pfix[free] = sol
++        spokes.append(Pfix)
++    import os as _os
++    plane_fix = bool(_os.environ.get("FILL_REF_G1"))
++    if plane_fix:
++        # the spokes' last segments in one plane through the centre (G1 there)
++        h = 1e-3
++        dxy = [np.array([h, 0.0]), np.array([0.0, h])]
++        du = (ref((O + dxy[0])[None])[0] - ref((O - dxy[0])[None])[0])
++        dv = (ref((O + dxy[1])[None])[0] - ref((O - dxy[1])[None])[0])
++        cn = np.cross(du, dv)
++        cn /= max(np.linalg.norm(cn), 1e-12)
++        for j in range(N):
++            p_ = spokes[j][-2]
++            spokes[j][-2] = p_ - np.dot(p_ - c_ref, cn) * cn
++    out = []
++    for j in range(N):
++        net = nets[j].copy()
++        net[-1, :] = spokes[j]
++        net[:, -1] = spokes[j - 1]
++        net[-1, -1] = c_ref
++        fixed = np.zeros((n, n), bool)
++        d1, d2 = depths[j]
++        fixed[:, :d1] = True
++        fixed[:d2, :] = True
++        fixed[-1, :] = True
++        fixed[:, -1] = True
++        U, W = np.meshgrid(t, t, indexing="ij")
++        dom = ((1 - U) * (1 - W))[..., None] * V[j] + (U * (1 - W))[..., None] * Mid[j]             + (U * W)[..., None] * O + ((1 - U) * W)[..., None] * Mid[j - 1]
++        target = ref(dom.reshape(-1, 2)).reshape(samples, samples, 3)
++        K = np.kron(B, B)                       # (samples^2, n^2), row-major (u, v)
++        fl = fixed.ravel()
++        X0 = net.reshape(-1, 3)
++        rhs = target.reshape(-1, 3) - K[:, fl] @ X0[fl]
++        A = K[:, ~fl]
++        # a little smoothing keeps points the samples barely reach in line
++        idx = -np.ones(n * n, int)
++        idx[~fl] = np.arange(int((~fl).sum()))
++        rows, rr = [], []
++        scale = smooth * np.sqrt(samples * samples / (n * n))
++        for r_ in _fairing_rows(n, n):
++            row = np.zeros(int((~fl).sum()))
++            b_ = np.zeros(3)
++            for (a_, c_), w_ in r_:
++                g_ = a_ * n + c_
++                if fl[g_]:
++                    b_ -= w_ * X0[g_]
++                else:
++                    row[idx[g_]] += w_
++            if row.any():
++                rows.append(scale * row)
++                rr.append(scale * b_)
++        A = np.vstack([A, np.array(rows)])
++        rhs = np.vstack([rhs, np.array(rr)])
++        sol = np.linalg.lstsq(A, rhs, rcond=None)[0]
++        X = X0.copy()
++        X[~fl] = sol
++        out.append((X.reshape(n, n, 3), quads[j][1]))
++    if plane_fix:
++        # G1 across each spoke: the rows on its two sides and the spoke's own
++        # direction in one plane at every spoke point (both rows moved half way)
++        for j in range(N):
++            a_net, b_net = out[j][0], out[(j + 1) % N][0]
++            E = a_net[-1, :]
++            for q in range(1, n - 1):
++                if q < depths[j][0] or q < depths[(j + 1) % N][1]:
++                    continue
++                t_ = E[q + 1] - E[q - 1]
++                A_, B_ = a_net[-2, q], b_net[q, -2]
++                nrm = np.cross(t_, B_ - A_)
++                ln = np.linalg.norm(nrm)
++                if ln < 1e-12:
++                    continue
++                nrm /= ln
++                a_net[-2, q] = A_ - np.dot(A_ - E[q], nrm) * nrm
++                b_net[q, -2] = B_ - np.dot(B_ - E[q], nrm) * nrm
++    return out
++
++
+ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=(),
+                 fair=False, aim_curved=False, corner_reach=False):
+     """One quad per corner of an N-sided loop, around a shared centre point.
+@@ -661,6 +840,15 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
+                               # not in a hole with cusps: smoothed, the thin wedges
+                               # folded over (two faces turned in To Mesh)
+                               fair=fair and not cusped))
++    import os as _os
++    if _os.environ.get("FILL_REF") and not cusped:
++        def depth(side):
++            rows = side[0]
++            if continuity == 'G0' or rows[1] is None:
++                return 1
++            return 3 if (continuity == 'G2' and rows[2] is not None) else 2
++        depths = [(depth(halves[j][0]), depth(halves[j - 1][1])) for j in range(N)]
++        quads = _reference_refit(quads, depths, loop, centre, nc, tension)
+     return quads
+ 
+ 

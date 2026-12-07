@@ -1274,6 +1274,29 @@ def fill_pipe_cross_gaps():
              len(outer), worst))
     assert len(across) == 8 and all(r_["gap"] < 1e-5 and r_["angle"] < 0.35 for r_ in across), across
     assert len(outer) == 16 and worst < 0.5, (len(outer), worst)
+    # no ridge along the spokes (v0.95.1): across a spoke the curvature runs
+    # smoothly from 30% in up to it; fairing over plain differences bent the rows
+    # next to it and left a band 3% to 8% in (the bench's band: 13.6, now 3.4)
+    from spline_surface.core.nurbs import eval_points
+
+    def kcross(P, o, u, v):
+        Su, Sv = eval_points(P, o, [u], [v], 1, 0)[0], eval_points(P, o, [u], [v], 0, 1)[0]
+        n = np.cross(Su, Sv)
+        n /= np.linalg.norm(n)
+        d = np.cross(n, Sv)
+        L_, M_, N_ = [float(eval_points(P, o, [u], [v], a, b)[0] @ n) for a, b in ((2, 0), (1, 1), (0, 2))]
+        (x, y), *_ = np.linalg.lstsq(np.stack([Su, Sv], 1), d, rcond=None)
+        w = x * Su + y * Sv
+        return (L_ * x * x + 2 * M_ * x * y + N_ * y * y) / np.dot(w, w)
+    band = 0.0
+    for o in fills[True]:
+        P, o_ = world_net(o)
+        for t_ in (0.3, 0.5, 0.7):
+            k0, k30 = kcross(P, o_, 1.0, t_), kcross(P, o_, 0.7, t_)
+            for s_ in (0.03, 0.05, 0.08):
+                band = max(band, abs(kcross(P, o_, 1.0 - s_, t_) - (k0 + (k30 - k0) * s_ / 0.3)))
+    print("pipe cross from the ends: ridge beside the spokes %.3f" % band)
+    assert band < 1.5, band       # 0.80 (3.5 before)
     for o in halves[True] + halves[False]:
         if o.name.startswith("PG0"):
             o.location.x += 0.5          # pull the +x pipe out: its crotches stretch
