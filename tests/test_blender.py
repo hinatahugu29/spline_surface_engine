@@ -1297,6 +1297,16 @@ def fill_pipe_cross_gaps():
                 band = max(band, abs(kcross(P, o_, 1.0 - s_, t_) - (k0 + (k30 - k0) * s_ / 0.3)))
     print("pipe cross from the ends: ridge beside the spokes %.3f" % band)
     assert band < 0.7, band       # 0.45 (0.80 in 0.95.1, 3.5 before)
+    # v0.95.3: new fills' corner quads have at least 17 points a side (G2 to the pipes almost
+    # exact); a recipe from before keeps building 13, so its shape does not change
+    from spline_surface.rebuild import compute_from_meta
+    meta = json.loads(fills[True][0][META_KEY])
+    shape = world_net(fills[True][0])[0].shape[:2]
+    print("pipe cross from the ends: corner quad %s points" % (shape,))
+    assert meta["fine"] is True and min(shape) >= 17, shape
+    old = dict(meta)
+    old.pop("fine")
+    assert compute_from_meta(old, bpy.context)[0].shape[:2] == (13, 13)
     for o in halves[True] + halves[False]:
         if o.name.startswith("PG0"):
             o.location.x += 0.5          # pull the +x pipe out: its crotches stretch

@@ -151,6 +151,7 @@ def compute_fill(meta, settings):
                         close_gaps=meta.get("close_gaps", False),
                         fair_spaced=meta.get("fair_spaced", False),
                         spoke_curv=meta.get("spoke_curv", False),
+                        fine=meta.get("fine", False),
                         tol=settings.gap_tolerance * 0.1 * size + 1e-6,
                         layout=meta.get("layout", 'AUTO'))
 
