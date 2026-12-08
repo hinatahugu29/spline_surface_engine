@@ -152,11 +152,34 @@ def patch_nets(context, report=None):
     return nets
 
 
-def measure_pair(a, b, nets, settings):
+_PAIRS = {}   # (a, b) -> (a's shape, b's shape, gap tolerance, the measure_pair result)
+
+
+def net_key(net, orders):
+    """A patch's shape as a hashable value, for the pair cache."""
+    return hash((np.ascontiguousarray(net).tobytes(), tuple(orders)))
+
+
+def measure_pair(a, b, nets, settings, keys=None):
     """The seam between patches a and b as measure_seams lists it, or None.
 
     A seam along part of an edge (a split fill's piece on its neighbour) comes
-    with partial=True: position and angle are measured there, curvature is not (0)."""
+    with partial=True: position and angle are measured there, curvature is not (0).
+
+    With `keys` ({name: net_key}) the result is kept until either patch changes,
+    shared by Seam Colors, Check Continuity, Diagnose and Control Points (each
+    measured every seam again before, v0.95.11)."""
+    if keys is None:
+        return _measure_pair(a, b, nets, settings)
+    want = (keys[a], keys[b], settings.gap_tolerance)
+    got = _PAIRS.get((a, b))
+    if got is None or got[:3] != want:
+        got = want + (_measure_pair(a, b, nets, settings),)
+        _PAIRS[(a, b)] = got
+    return dict(got[3]) if got[3] is not None else None   # callers may add to it
+
+
+def _measure_pair(a, b, nets, settings):
     (Pa, oa), (Pb, ob_) = nets[a], nets[b]
     ca, cb = Pa.reshape(-1, 3), Pb.reshape(-1, 3)
     tol = _seam_tolerance(Pa, Pb, settings)
@@ -186,10 +209,11 @@ def measure_seams(nets, settings):
     """[dict(a, b, edge_a, edge_b, grade, gap, angle, curvature, size)] for every
     seam among `nets` ({name: (net, orders)}); see measure_pair."""
     names = sorted(nets)
+    keys = {n: net_key(*nets[n]) for n in names}
     rows = []
     for i, a in enumerate(names):
         for b in names[i + 1:]:
-            r = measure_pair(a, b, nets, settings)
+            r = measure_pair(a, b, nets, settings, keys)
             if r is not None:
                 rows.append(r)
     return rows

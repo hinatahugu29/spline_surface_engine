@@ -51,14 +51,14 @@ def find_shared_edge(Pa, Pb, tol, orders_a=None, orders_b=None, samples=16):
         return np.linalg.norm(np.diff(c, axis=0), axis=1).sum() <= tol
 
     best = None
+    # each edge evaluated once (b's were evaluated again for every edge of a)
+    edges_b = [(eb, cb) for eb in EDGES
+               for cb in [_edge_curve(Pb, orders_b, eb, t)] if not collapsed(cb)]
     for ea in EDGES:
         ca = _edge_curve(Pa, orders_a, ea, t)
         if collapsed(ca):
             continue
-        for eb in EDGES:
-            cb = _edge_curve(Pb, orders_b, eb, t)
-            if collapsed(cb):
-                continue
+        for eb, cb in edges_b:
             for rev in (False, True):
                 gap = np.linalg.norm(ca - (cb[::-1] if rev else cb), axis=1).mean()
                 if best is None or gap < best[3]:
@@ -275,12 +275,17 @@ def _cross_curvature(P, orders, a, b):
     N = np.cross(Sa, Sb)
     N /= np.linalg.norm(N, axis=1, keepdims=True)
     d = np.cross(N, Sa)
-    kappa = np.zeros(len(a))
-    for i in range(len(a)):
-        (x, y), *_ = np.linalg.lstsq(np.stack([Sa[i], Sb[i]], 1), d[i], rcond=None)
-        dd = x * Sa[i] + y * Sb[i]
-        II = x * x * Saa[i] @ N[i] + 2 * x * y * Sab[i] @ N[i] + y * y * Sbb[i] @ N[i]
-        kappa[i] = II / (dd @ dd)
+    # d in the (Sa, Sb) basis, every sample at once (2 x 2 normal equations; one
+    # least-squares solve per sample was a third of Seam Colors' time, v0.95.11)
+    E, F, G = (Sa * Sa).sum(1), (Sa * Sb).sum(1), (Sb * Sb).sum(1)
+    r1, r2 = (Sa * d).sum(1), (Sb * d).sum(1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        det = E * G - F * F
+        x, y = (G * r1 - F * r2) / det, (E * r2 - F * r1) / det
+        dd = x[:, None] * Sa + y[:, None] * Sb
+        II = (x * x * (Saa * N).sum(1) + 2 * x * y * (Sab * N).sum(1)
+              + y * y * (Sbb * N).sum(1))
+        kappa = II / (dd * dd).sum(1)
     return S, N, kappa
 
 
@@ -354,6 +359,19 @@ def _edge_samples(P, orders, edge, t, pinch=False):
     return pts, unit, (sin < PINCH_SIN) & ~bad
 
 
+def _edge_row(P, edge):
+    """The control points of a patch edge (clamped knots: the edge curve's own)."""
+    return {'U0': P[0], 'U1': P[-1], 'V0': P[:, 0], 'V1': P[:, -1]}[edge]
+
+
+def _edge_points(P, orders, edge, t):
+    """Points along a patch edge, from its row of control points alone: the same
+    as eval_points on the edge, without evaluating the whole surface (v0.95.11)."""
+    k = orders[1] if edge[0] == 'U' else orders[0]
+    row = _edge_row(P, edge)
+    return basis_matrix(len(row), k, t) @ row
+
+
 def partial_contact(Pa, Pb, tol, orders_a=None, orders_b=None, samples=41, dense=241):
     """A seam where part of an edge of one patch lies on an edge of the other.
 
@@ -376,13 +394,25 @@ def partial_contact(Pa, Pb, tol, orders_a=None, orders_b=None, samples=41, dense
     # positions only (their normals were never read: the other patch's normal is
     # taken at the exact foot point below), and patch a's normals only for an
     # edge that comes near: most pairs whose hulls touch have no contact (v0.95.5)
-    edges_b = {eb: eval_points(Pb, orders_b, *_EDGE_UV[eb](td)) for eb in EDGES}
+    # an edge lies inside its control row's box: rows whose boxes are apart are
+    # skipped before anything is evaluated, and edges are evaluated from their
+    # rows, only when needed (v0.95.11)
+    Pa, Pb = np.asarray(Pa), np.asarray(Pb)
+    box_a = {e: (_edge_row(Pa, e).min(0) - tol, _edge_row(Pa, e).max(0) + tol) for e in EDGES}
+    box_b = {e: (_edge_row(Pb, e).min(0), _edge_row(Pb, e).max(0)) for e in EDGES}
+    edges_b = {}
     best = None
     for ea in EDGES:
-        pa = eval_points(Pa, orders_a, *_EDGE_UV[ea](t))
+        near = [eb for eb in EDGES
+                if not (np.any(box_b[eb][1] < box_a[ea][0]) or np.any(box_b[eb][0] > box_a[ea][1]))]
+        if not near:
+            continue
+        pa = _edge_points(Pa, orders_a, ea, t)
         lo, hi = pa.min(0) - tol, pa.max(0) + tol
         na = pinched = None
-        for eb in EDGES:
+        for eb in near:
+            if eb not in edges_b:
+                edges_b[eb] = _edge_points(Pb, orders_b, eb, td)
             pb = edges_b[eb]
             if np.any(pb.max(0) < lo) or np.any(pb.min(0) > hi):
                 continue

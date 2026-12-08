@@ -19,14 +19,6 @@ COLORS = {'G2': (0.25, 0.9, 0.35, 1.0), 'G1': (1.0, 0.85, 0.2, 1.0),
 GRADES = ('G2', 'G1', 'G0', 'open')
 
 _state = {"handle": None, "seams": [], "dirty": False, "counts": {}}
-# measured pairs, keyed by both nets' bytes: an edit re-measures only the pairs it touched
-_pairs = {}
-
-
-def _key(net):
-    return hash(net.tobytes())
-
-
 def _contact(Pa, oa, ea, Pb, ob_, eb, tol, samples=120):
     """The stretch of edge ea of patch a lying on edge eb of patch b (world points)."""
     pa = edge_polyline(Pa, oa, ea, samples)
@@ -48,7 +40,7 @@ def shared_seams(context, among=None):
     `among` (names), only seams with one of those patches. `polyline` follows
     edge_a in world space (only the touching stretch along part of an edge).
     """
-    from .matching import measure_pair, recipes
+    from .matching import measure_pair, net_key, recipes
     settings = context.scene.spline_surface
     nets = {}
     for ob in context.visible_objects:
@@ -57,22 +49,16 @@ def shared_seams(context, among=None):
                 nets[ob.name] = world_net(ob)
             except ValueError:
                 pass
-    keys = {n: _key(P) for n, (P, _) in nets.items()}
+    keys = {n: net_key(*net) for n, net in nets.items()}
     names = sorted(nets)
     rows = []
-    seen = set()
     for i, a in enumerate(names):
         for b in names[i + 1:]:
             if among is not None and a not in among and b not in among:
                 continue
-            k = (a, b, keys[a], keys[b], settings.gap_tolerance)
-            seen.add(k)
-            if k not in _pairs:
-                _pairs[k] = measure_pair(a, b, nets, settings)
-            if _pairs[k] is not None:
-                rows.append(_pairs[k])
-    for k in [k for k in _pairs if k not in seen and (among is None or k[0] in among or k[1] in among)]:
-        del _pairs[k]
+            r = measure_pair(a, b, nets, settings, keys)
+            if r is not None:
+                rows.append(r)
     seams = []
     for r in drop_intended(rows, recipes({r["a"] for r in rows} | {r["b"] for r in rows})):
         (Pa, oa), (Pb, ob_) = nets[r["a"]], nets[r["b"]]
