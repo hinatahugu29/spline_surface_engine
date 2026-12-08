@@ -5,6 +5,8 @@ orange, free interior points cyan, over a faint control net. Shown for the
 selected patches, or every visible patch if none is selected. Display only;
 nothing here edits a patch.
 """
+import time
+
 import bpy
 from bpy.app.handlers import persistent
 import gpu
@@ -83,15 +85,20 @@ def _draw():
     gpu.state.blend_set('NONE')
 
 
+QUIET = 0.3     # seconds without a change before the overlay is measured again
+
+
 def _timer():
     if _state["handle"] is None:
         return None
-    if _state["dirty"]:
+    # once things stop moving (v0.95.10): it measures every seam to find the
+    # pinned rows, which stalled a G move for 0.4 s every 0.4 s
+    if _state["dirty"] and time.monotonic() - _state.get("moved", 0.0) >= QUIET:
         try:
             refresh(bpy.context)
         except Exception:  # never let a timer die on a half-edited scene
             _state["dirty"] = False
-    return 0.4
+    return 0.1
 
 
 @persistent      # kept when another file is opened
@@ -102,6 +109,7 @@ def _on_depsgraph(scene, depsgraph):
         idb = getattr(u.id, "original", u.id)
         if isinstance(idb, (bpy.types.Object, bpy.types.Curve)):
             _state["dirty"] = True
+            _state["moved"] = time.monotonic()
             return
 
 

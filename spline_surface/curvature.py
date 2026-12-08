@@ -8,6 +8,8 @@ the largest curvature on screen gets a fixed fraction of the scene size.
 Bezier curves are measured exactly from their handles (a jump at a control
 point shows as two teeth there); other curves from their tessellation.
 """
+import time
+
 import bpy
 from bpy.app.handlers import persistent
 import gpu
@@ -159,10 +161,14 @@ def _timer():
     if _state["handle"] is None:
         return None
     if _state["dirty"]:
+        t = time.perf_counter()
         try:
             refresh(bpy.context)
         except Exception:  # never let a timer die on a half-edited scene
             _state["dirty"] = False
+        # at most a quarter of the time while things move (v0.95.10): the map took
+        # 0.2 s every 0.15 s during a G move, nearly tripling each frame
+        return max(0.15, 3.0 * (time.perf_counter() - t))
     return 0.15        # quick enough to follow a drag in edit mode
 
 
