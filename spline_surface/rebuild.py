@@ -122,23 +122,53 @@ def compute_fillet(sources, meta, settings):
                       meta["radius"], tol=_seam_tolerance(Pa, Pb, settings))
 
 
+_FILLS = {}       # (recipe, the sides' shapes) -> parts, the last few fills computed
+_FILLS_KEEP = 16
+# what the fill is made from; the rest of a recipe (part, fingerprint, matches...) is per patch
+_FILL_KEYS = ("sources", "edges", "continuity", "tension", "layout", "merge", "quad_cap",
+              "curve_planes", "fair_inside", "split_concave", "aim_curved", "corner_reach",
+              "cusp_smooth", "close_gaps", "fair_spaced", "spoke_curv", "fine", "any_order")
+
+
 def compute_fill(meta, settings):
-    """All patches of a hole fill: [(net, orders)] (one, or one per side)."""
-    sides, size = [], 0.0
-    dg = bpy.context.evaluated_depsgraph_get()
+    """All patches of a hole fill: [(net, orders)] (one, or one per side).
+
+    Every patch of a fill keeps the same recipe and takes its own part, so when
+    a side moves Live Update asked for the whole fill once per patch (8 times on
+    a pipe cross); the result is kept for the sides' current shapes (v0.95.8)."""
+    dg = None       # asked for only when a side is a curve: it costs 2-3 ms each time
+    read = []
     for name, edge in zip(meta["sources"], meta["edges"]):
         ob = bpy.data.objects.get(name)
         if ob is None:
             raise ValueError("Source object missing: %s" % name)
-        if edge == 'CURVE':
-            pts = read_polyline(ob, dg, 96)
-            side, _ = side_from_curve(pts)
-        else:
-            P, orders = world_net(ob)
-            pts = P.reshape(-1, 3)
-            side = side_from_patch(P, orders, edge)
-        size = max(size, np.ptp(pts, axis=0).max())
-        sides.append(side)
+        if edge == 'CURVE' and dg is None:
+            dg = bpy.context.evaluated_depsgraph_get()
+        read.append((edge, read_polyline(ob, dg, 96) if edge == 'CURVE' else world_net(ob)))
+    key = (json.dumps([meta.get(k) for k in _FILL_KEYS]), settings.gap_tolerance,
+           tuple(np.ascontiguousarray(got if edge == 'CURVE' else got[0]).tobytes() + bytes(
+               () if edge == 'CURVE' else got[1]) for edge, got in read))
+    parts = _FILLS.get(key)
+    if parts is None:
+        sides, size = [], 0.0
+        for edge, got in read:
+            if edge == 'CURVE':
+                pts = got
+                side, _ = side_from_curve(pts)
+            else:
+                P, orders = got
+                pts = P.reshape(-1, 3)
+                side = side_from_patch(P, orders, edge)
+            size = max(size, np.ptp(pts, axis=0).max())
+            sides.append(side)
+        parts = _fill_parts(meta, settings, sides, size)
+        if len(_FILLS) >= _FILLS_KEEP:
+            _FILLS.pop(next(iter(_FILLS)))
+        _FILLS[key] = parts
+    return [(np.array(net), orders) for net, orders in parts]
+
+
+def _fill_parts(meta, settings, sides, size):
     return fill_patches(sides, meta["continuity"], meta.get("tension", 1.0),
                         merge=meta.get("merge", False),
                         quad=meta.get("quad_cap", False),

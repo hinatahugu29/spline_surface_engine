@@ -7,6 +7,8 @@ nothing grey, a curve whose crossings are out of order orange. Uses the
 selected curves (else every visible one), with Curve Network's tolerance.
 Display only; recomputed shortly after any change.
 """
+import time
+
 import bpy
 from bpy.app.handlers import persistent
 import gpu
@@ -103,15 +105,20 @@ def _draw():
     gpu.state.blend_set('NONE')
 
 
+QUIET = 0.3     # seconds without a change before the overlay is measured again
+
+
 def _timer():
     if _state["handle"] is None:
         return None
-    if _state["dirty"]:
+    # measured once things stop moving (v0.95.8): during G it measured every
+    # seam every 0.4 s, half a second each on a pipe cross, so the move stuttered
+    if _state["dirty"] and time.monotonic() - _state.get("moved", 0.0) >= QUIET:
         try:
             refresh(bpy.context)
         except Exception:  # never let a timer die on a half-edited scene
             _state["dirty"] = False
-    return 0.4
+    return 0.1
 
 
 @persistent      # kept when another file is opened
@@ -122,6 +129,7 @@ def _on_depsgraph(scene, depsgraph):
         idb = getattr(u.id, "original", u.id)
         if isinstance(idb, (bpy.types.Object, bpy.types.Curve)):
             _state["dirty"] = True
+            _state["moved"] = time.monotonic()
             return
 
 

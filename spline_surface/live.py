@@ -12,6 +12,7 @@ import bpy
 from bpy.app.handlers import persistent
 import numpy as np
 
+from .bridge.write_surface import preview_resolution
 from .rebuild import compute_from_meta
 from .recipe import (ADDON_WRITES, META_KEY, ROUND_DECIMALS, hand_edited, replace_net,
                      store_meta, world_net)
@@ -35,6 +36,13 @@ def _write_in_place(ob, net, orders):
     co = np.concatenate([local.transpose(1, 0, 2).reshape(-1, 3),
                          np.ones((nu * nv, 1))], axis=1)
     sp.points.foreach_set("co", co.ravel())
+    # a patch made before 0.95.8 still at the full resolution per point: drawn
+    # like a new one (left alone if its resolution was set some other way)
+    settings = getattr(bpy.context.scene, "spline_surface", None)
+    if settings is not None and sp.resolution_u == sp.resolution_v == settings.resolution:
+        ru, rv = preview_resolution(nu, settings.resolution), preview_resolution(nv, settings.resolution)
+        if (ru, rv) != (sp.resolution_u, sp.resolution_v):
+            sp.resolution_u, sp.resolution_v = ru, rv
     cu.update_tag()
     ADDON_WRITES.add(ob.name)
     return True

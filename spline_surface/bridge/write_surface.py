@@ -6,6 +6,8 @@ copied (no operators involved); otherwise a single U row is created and
 extruded in edit mode until the grid has the right size. Either way every
 point is then overwritten.
 """
+import math
+
 import bpy
 
 
@@ -31,6 +33,15 @@ def place(net):
     import numpy as np
     pts = np.asarray(net, dtype=float).reshape(-1, 3)
     return np.round(0.5 * (pts.min(0) + pts.max(0)) * 1024.0) / 1024.0
+
+
+def preview_resolution(n, resolution):
+    """Blender draws a NURBS surface with `resolution` points per control point,
+    so a fill patch of 21 x 21 points at 12 made 63,000 vertices (a pipe cross
+    with its fills about a million, re-made on every move of Live Update).
+    Patches of up to 6 points a side keep `resolution`; with more, the
+    resolution drops so a side gets about as many as a 6-point one (v0.95.8)."""
+    return int(min(resolution, max(2, math.ceil(resolution * 6.0 / max(n, 1)))))
 
 
 def build_surface_data(name, net, resolution=12, orders=None, origin=None):
@@ -71,7 +82,8 @@ def build_surface_data(name, net, resolution=12, orders=None, origin=None):
     sp.use_bezier_u = sp.use_bezier_v = False
     sp.order_u, sp.order_v = ku, kv
     sp.use_endpoint_u = sp.use_endpoint_v = True
-    sp.resolution_u = sp.resolution_v = resolution
+    sp.resolution_u = preview_resolution(nu, resolution)
+    sp.resolution_v = preview_resolution(nv, resolution)
     sp.use_smooth = True
     sp.material_index = 0
     if o is not None:

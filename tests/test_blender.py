@@ -1320,6 +1320,15 @@ def fill_pipe_cross_gaps():
     shape = world_net(fills[True][0])[0].shape[:2]
     print("pipe cross from the ends: corner quad %s points" % (shape,))
     assert meta["fine"] is True and min(shape) >= 17, shape
+    # v0.95.8: drawn with fewer points per control point (12 per point made 63,000
+    # vertices a patch, re-made on every move)
+    sp = fills[True][0].data.splines[0]
+    print("pipe cross from the ends: preview resolution %d x %d" % (sp.resolution_u, sp.resolution_v))
+    from spline_surface.bridge.write_surface import preview_resolution
+    full = settings.resolution
+    assert (sp.resolution_u, sp.resolution_v) == (preview_resolution(sp.point_count_u, full),
+                                                  preview_resolution(sp.point_count_v, full))
+    assert sp.resolution_u * sp.point_count_u <= full * 6 + sp.point_count_u, (sp.resolution_u, full)
     old = dict(meta)
     old.pop("fine")
     assert compute_from_meta(old, bpy.context)[0].shape[:2] == (13, 13)
