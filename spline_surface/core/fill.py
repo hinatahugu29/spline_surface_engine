@@ -186,6 +186,94 @@ def chain_with_gaps(sides, tol):
     return loop, gaps
 
 
+LOOP_SEARCH_MAX = 10   # sides up to which chain_shortest tries every way round
+
+
+def _side_key(side, tol):
+    """Where a side lies, as integers on a tol-sized grid: a way of telling sides
+    apart that does not depend on the order they were picked in."""
+    E = side[0][0]
+    mid = 0.5 * (E[0] + E[-1]) + 0.25 * (E[len(E) // 2] - 0.5 * (E[0] + E[-1]))
+    return tuple(int(round(float(c) / max(tol, 1e-9))) for c in mid)
+
+
+def chain_shortest(sides, tol, close_gaps=True):
+    """order_loop / chain_with_gaps whatever order the sides come in (v0.95.7).
+
+    Those walked from the first picked side to the nearest end each time, so with
+    gaps between the sides the pick order decided the loop: a tee's third pipe
+    picked first jumped to the far end of its neighbour and the fill crossed
+    over itself; and where the loop came out the same it still started at
+    another corner, which moved the fill by a little. Here the loop starts at
+    the patch side found first by position (_side_key), in its own direction,
+    and of all ways round the one with the shortest gaps in all is taken (every
+    order and direction of the others, by dynamic programming, up to
+    LOOP_SEARCH_MAX sides; nearest ends past that). Gaps get gap curves as in
+    chain_with_gaps, or fail as in order_loop without close_gaps.
+    Returns (loop, number of gap curves)."""
+    keyed = sorted(sides, key=lambda s: (s[0][1] is None, _side_key(s, tol)))
+    first, rest = keyed[0], keyed[1:]
+    m = len(rest)
+    # each other side both ways round: its start and end point
+    opts = [(i, rev) for i in range(m) for rev in (False, True)]
+    S = np.array([rest[i][0][0][-1] if rev else rest[i][0][0][0] for i, rev in opts]).reshape(-1, 3)
+    E = np.array([rest[i][0][0][0] if rev else rest[i][0][0][-1] for i, rev in opts]).reshape(-1, 3)
+    p0, e0 = first[0][0][0], first[0][0][-1]
+    if m == 0:
+        order = []
+    elif m <= LOOP_SEARCH_MAX - 1:
+        D = np.linalg.norm(E[:, None] - S[None], axis=2)            # end of a to start of b
+        from0 = np.linalg.norm(S - e0, axis=1)
+        back = np.linalg.norm(E - p0, axis=1)
+        full = (1 << m) - 1
+        # best[mask][o] = (length, previous o): sides in mask used, ending with option o
+        best = [dict() for _ in range(1 << m)]
+        for o, (i, _) in enumerate(opts):
+            best[1 << i][o] = (float(from0[o]), None)
+        for mask in range(1, full + 1):
+            for o, (cost, _) in sorted(best[mask].items()):
+                for q, (j, _) in enumerate(opts):
+                    if mask >> j & 1:
+                        continue
+                    nm = mask | (1 << j)
+                    c = cost + float(D[o, q])
+                    if q not in best[nm] or c < best[nm][q][0] - 1e-12:
+                        best[nm][q] = (c, o)
+        last = min(sorted(best[full]), key=lambda o: best[full][o][0] + float(back[o]))
+        order, mask = [], full
+        while last is not None:
+            order.append(opts[last])
+            prev = best[mask][last][1]
+            mask &= ~(1 << opts[last][0])
+            last = prev
+        order.reverse()
+    else:
+        order, left, end = [], set(range(m)), e0
+        while left:
+            o = min((o for o, (i, _) in enumerate(opts) if i in left),
+                    key=lambda o: (float(np.linalg.norm(S[o] - end)), o))
+            order.append(opts[o])
+            left.discard(opts[o][0])
+            end = E[o]
+    chain = [first] + [_rev(rest[i]) if rev else rest[i] for i, rev in order]
+
+    def bridge(a, b):
+        pa, pb = a[0][0][-1], b[0][0][0]
+        chord = pb - pa
+        return gap_side(pa, _gap_end(a, True, chord), pb, -_gap_end(b, False, -chord))
+    loop, gaps = [], 0
+    for k, side in enumerate(chain):
+        nxt = chain[(k + 1) % len(chain)]
+        loop.append(side)
+        d = float(np.linalg.norm(nxt[0][0][0] - side[0][0][-1]))
+        if d > tol:
+            if not close_gaps:
+                raise ValueError("the edges do not form a closed loop (gap %.4g)" % d)
+            loop.append(bridge(side, nxt))
+            gaps += 1
+    return loop, gaps
+
+
 def _taylor_rows(P0, T, A, n, k, alpha, continuity):
     """Second and third control rows from a clamped start: S' = alpha T, S'' = alpha^2 A."""
     d1 = basis_matrix(n, k, 0.0, 1)[0]
@@ -1630,7 +1718,7 @@ def _concave_split(loop, ref):
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
                  aim_curved=False, corner_reach=False, cusp_smooth=False, close_gaps=False,
-                 fair_spaced=False, spoke_curv=False, fine=False, _depth=0):
+                 fair_spaced=False, spoke_curv=False, fine=False, any_order=False, _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1671,6 +1759,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     points a side, not STAR_POINTS. Off for recipes made before it existed.
     close_gaps: picked edges that leave gaps are joined by gap curves
     (chain_with_gaps) instead of failing with "do not form a closed loop".
+    any_order: the loop is found from the sides' positions (chain_shortest), so
+    the pick order does not change the fill. Off for recipes made before it existed.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1680,7 +1770,9 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     patch_first = sorted(sides, key=lambda s: s[0][1] is None)
     if patch_first[0][0][1] is None:
         raise ValueError("pick at least one patch edge (only curves: use Coons)")
-    if close_gaps and _depth == 0:
+    if any_order and _depth == 0:
+        loop, _ = chain_shortest(patch_first, tol, close_gaps)
+    elif close_gaps and _depth == 0:
         loop, _ = chain_with_gaps(patch_first, tol)
     else:
         loop = order_loop(patch_first, tol)
@@ -1691,7 +1783,7 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
                                              curve_planes, fair_inside, split_concave, aim_curved,
                                              corner_reach, cusp_smooth, False, fair_spaced,
-                                             spoke_curv, fine, _depth + 1)]
+                                             spoke_curv, fine, False, _depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop

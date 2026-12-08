@@ -2021,6 +2021,56 @@ def test_diagnose():
     assert shown == [wave] and hidden == 1                   # marked on either patch is enough
 
 
+def test_fill_any_pick_order():
+    """Separated edges (pipe ends whose crotch curves Fill Hole makes) fill the same
+    whatever order they are picked in (v0.95.7). Before, the loop was chained from
+    the first pick to the nearest end each time: a tee's third pipe picked first
+    jumped to the far end of its neighbour (gap curves 9.0 long in all, not 6.8)
+    and the fill crossed over itself."""
+    import itertools
+    import math
+    from core.bezier import bernstein
+    from core.fill import fill_patches, side_from_patch
+    from core.nurbs import eval_points
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+
+    def pipe_ends(angles, radii, starts):
+        sides = []
+        for i, (ang, r, st) in enumerate(zip(angles, radii, starts)):
+            d = np.array([math.cos(math.radians(ang)), math.sin(math.radians(ang))])
+            p = np.array([-d[1], d[0]])
+            lat, z = np.cos(t * np.pi), np.sin(t * np.pi)
+            A = st + 4.0 * t[None, :] + 0 * lat[:, None]
+            L = -r * lat[:, None] + 0 * t[None, :]
+            Z = r * z[:, None] + 0 * t[None, :]
+            net = np.stack([pinv @ C @ pinv.T for C in (d[0] * A + p[0] * L, d[1] * A + p[1] * L, Z)], -1)
+            sides.append(side_from_patch(net[::-1] if i % 2 else net, (6, 6), 'V0'))
+        return sides
+    g = np.linspace(0, 1, 7)
+    a, b = [x.ravel() for x in np.meshgrid(g, g, indexing="ij")]
+    flags = dict(merge=True, quad=True, curve_planes=True, fair_inside=True, split_concave=True,
+                 aim_curved=True, corner_reach=True, cusp_smooth=True, close_gaps=True,
+                 fair_spaced=True, spoke_curv=True, fine=True)
+    for name, case in (("tee", ([0, 90, 180], [1, 1, 1], [2, 2, 2])),
+                       ("cross", ([0, 90, 180, 270], [1, 0.6, 1, 0.6], [2, 1.6, 2, 1.6]))):
+        sides = pipe_ends(*case)
+        clouds = {}
+        for any_order in (True, False):
+            for p in itertools.permutations(range(len(sides))):
+                parts = fill_patches([sides[i] for i in p], 'G2', 1.0, 1e-3, 'AUTO',
+                                     any_order=any_order, **flags)
+                clouds.setdefault(any_order, []).append(
+                    np.concatenate([eval_points(n, o, a, b) for n, o in parts]))
+        same = max(np.abs(c - clouds[True][0]).max() for c in clouds[True])
+        old = max(np.linalg.norm(c[:, None] - clouds[False][0][None], axis=2).min(1).max()
+                  for c in clouds[False])
+        print("%s: every pick order the same fill (%.1e); before, up to %.3f apart" % (name, same, old))
+        assert same == 0.0, (name, same)
+        if name == "tee":
+            assert old > 0.5, old        # the bug this fixes (1.0)
+
+
 def test_fill_merges_straight_corner():
     """A triangle whose bottom side is two patch edges meeting straight on: with merge
     it is filled by its three real corners (three star pieces, flat, no fold)."""

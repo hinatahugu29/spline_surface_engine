@@ -1260,6 +1260,22 @@ def fill_pipe_cross_gaps():
         fills[top] = [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]
         assert len(fills[top]) == 8, len(fills[top])
         assert json.loads(fills[top][0][META_KEY])["close_gaps"] is True
+        assert json.loads(fills[top][0][META_KEY])["any_order"] is True
+    # v0.95.7: picked in another order, the same fill
+    before = set(bpy.data.objects.keys())
+    shuffled = [halves[True][i] for i in (2, 0, 3, 1)]
+    assert bpy.ops.spline_surface.fill_hole(
+        picks=";".join("%s:V0" % o.name for o in shuffled)) == {'FINISHED'}
+    again = [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]
+
+    def pts(obs):
+        return np.array(sorted(map(tuple, np.round(np.concatenate(
+            [world_net(o)[0].reshape(-1, 3) for o in obs]), 6))))
+    moved = np.abs(pts(again) - pts(fills[True])).max()
+    print("pipe cross picked in another order: points moved %.1e" % moved)
+    assert moved < 1e-5, moved
+    for o in again:
+        bpy.data.objects.remove(o)
     up, down = {o.name for o in fills[True]}, {o.name for o in fills[False]}
 
     def seams():
