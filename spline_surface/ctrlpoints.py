@@ -11,9 +11,9 @@ import bpy
 from bpy.app.handlers import persistent
 import gpu
 import numpy as np
-from gpu_extras.batch import batch_for_shader
 
 from .core.lock import lock_mask
+from .drawcache import Batches, strips_to_segments
 from .recipe import world_net
 from .seams import shared_seams
 
@@ -61,6 +61,9 @@ def refresh(context):
                 area.tag_redraw()
 
 
+_LINES, _POINTS = Batches(), Batches()
+
+
 def _draw():
     if not _state["patches"]:
         return
@@ -71,17 +74,26 @@ def _draw():
     lines.uniform_float("lineWidth", 1.0)
     gpu.state.blend_set('ALPHA')
     gpu.state.depth_test_set('NONE')
-    for net, mask in _state["patches"]:
-        for grid in (net, net.transpose(1, 0, 2)):
-            for row in grid:
-                lines.uniform_float("color", NET)
-                batch_for_shader(lines, 'LINE_STRIP', {"pos": [tuple(p) for p in row]}).draw(lines)
-        gpu.state.point_size_set(9.0)
-        for sel, color in ((mask, LOCKED), (~mask, FREE)):
-            if sel.any():
-                points.uniform_float("color", color)
-                pos = [tuple(p) for p in net[sel]]
-                batch_for_shader(points, 'POINTS', {"pos": pos}).draw(points)
+    patches = _state["patches"]
+
+    def make_lines():
+        return {"net": ('LINES', {"pos": strips_to_segments(
+            [row for net, _ in patches for grid in (net, net.transpose(1, 0, 2)) for row in grid])})}
+
+    def make_points():
+        out = {}
+        for key, pick in (("locked", lambda m: m), ("free", lambda m: ~m)):
+            pts = [net[pick(mask)] for net, mask in patches]
+            out[key] = ('POINTS', {"pos": np.concatenate(pts).astype(np.float32)
+                                   if pts else np.zeros((0, 3), np.float32)})
+        return out
+    lines.uniform_float("color", NET)
+    for batch in _LINES.get(lines, patches, make_lines).values():
+        batch.draw(lines)
+    gpu.state.point_size_set(9.0)
+    for key, batch in _POINTS.get(points, patches, make_points).items():
+        points.uniform_float("color", LOCKED if key == "locked" else FREE)
+        batch.draw(points)
     gpu.state.blend_set('NONE')
 
 

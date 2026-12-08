@@ -14,9 +14,9 @@ import bpy
 from bpy.app.handlers import persistent
 import gpu
 import numpy as np
-from gpu_extras.batch import batch_for_shader
 
 from .bridge.read_curves import read_polyline
+from .drawcache import Batches, strips_to_segments
 from .core.curvature import bezier_comb, color_ramp, comb, polyline_comb, surface_curvature
 from .recipe import world_net
 
@@ -133,26 +133,34 @@ def refresh(context):
                 area.tag_redraw()
 
 
+_MAP, _COMB = Batches(), Batches()
+
+
 def _draw():
     region = bpy.context.region
     gpu.state.blend_set('ALPHA')
-    if _state["tris"] is not None:
-        pos, col = _state["tris"]
+    tris = _state["tris"]
+    if tris is not None:
         shader = gpu.shader.from_builtin('SMOOTH_COLOR')
         gpu.state.depth_test_set('LESS_EQUAL')
-        batch_for_shader(shader, 'TRIS', {"pos": pos, "color": col}).draw(shader)
-    if _state["teeth"]:
+        for batch in _MAP.get(shader, tris, lambda: {
+                0: ('TRIS', {"pos": tris[0], "color": tris[1]})}).values():
+            batch.draw(shader)
+    teeth, envelopes = _state["teeth"], _state["envelopes"]
+    if teeth:
         lines = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
         lines.uniform_float("viewportSize", (region.width, region.height))
         gpu.state.depth_test_set('NONE')
-        lines.uniform_float("lineWidth", 1.0)
-        lines.uniform_float("color", TOOTH)
-        for seg in _state["teeth"]:
-            batch_for_shader(lines, 'LINES', {"pos": seg}).draw(lines)
-        lines.uniform_float("lineWidth", 2.0)
-        lines.uniform_float("color", ENVELOPE)
-        for row in _state["envelopes"]:
-            batch_for_shader(lines, 'LINE_STRIP', {"pos": row}).draw(lines)
+
+        def make():
+            return {"teeth": ('LINES', {"pos": np.concatenate(teeth).astype(np.float32)}),
+                    "envelopes": ('LINES', {"pos": strips_to_segments(envelopes)})}
+        made = _COMB.get(lines, teeth, make)
+        for key, width, color in (("teeth", 1.0, TOOTH), ("envelopes", 2.0, ENVELOPE)):
+            if key in made:
+                lines.uniform_float("lineWidth", width)
+                lines.uniform_float("color", color)
+                made[key].draw(lines)
     gpu.state.depth_test_set('NONE')
     gpu.state.blend_set('NONE')
 

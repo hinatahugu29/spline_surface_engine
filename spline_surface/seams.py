@@ -9,9 +9,9 @@ import bpy
 from bpy.app.handlers import persistent
 import gpu
 import numpy as np
-from gpu_extras.batch import batch_for_shader
 
 from .core.diagnose import drop_intended
+from .drawcache import Batches, strips_to_segments
 from .recipe import edge_polyline, world_net
 
 COLORS = {'G2': (0.25, 0.9, 0.35, 1.0), 'G1': (1.0, 0.85, 0.2, 1.0),
@@ -90,6 +90,9 @@ def refresh(context):
                 area.tag_redraw()
 
 
+_BATCHES = Batches()
+
+
 def _draw():
     if not _state["seams"]:
         return
@@ -99,8 +102,12 @@ def _draw():
     shader.uniform_float("lineWidth", 4.0)
     gpu.state.blend_set('ALPHA')
     gpu.state.depth_test_set('LESS_EQUAL')
-    for g, pts, _, _ in _state["seams"]:
-        batch = batch_for_shader(shader, 'LINE_STRIP', {"pos": [tuple(p) for p in pts]})
+    seams = _state["seams"]
+
+    def make():
+        return {g: ('LINES', {"pos": strips_to_segments([pts for g_, pts, _, _ in seams if g_ == g])})
+                for g in {g_ for g_, *_ in seams}}
+    for g, batch in _BATCHES.get(shader, seams, make).items():
         shader.uniform_float("color", COLORS[g])
         batch.draw(shader)
     gpu.state.depth_test_set('NONE')

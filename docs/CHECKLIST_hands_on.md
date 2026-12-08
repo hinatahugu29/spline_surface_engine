@@ -1,4 +1,4 @@
-# 手で確かめる項目（v0.73〜v0.95.11）
+# 手で確かめる項目（v0.73〜v0.95.12）
 
 自動テストは数値（隙間、角度、面の数）を確かめています。ここに並べたのは、**操作の感触と見た目**のように、人が触って見ないと分からない項目です。各項目の「見ること」に当てはまらなかったら、Help パネルの **Copy Bug Report** の内容と一緒に知らせてください。
 
@@ -120,6 +120,7 @@
 | Add Curve Grid（Curves Along X・Y を 8）→ Curve Network、Live Update オンでカーブの点を G で動かす（v0.95.9） | 作るのが1秒ほどで終わる。点を動かすと面が遅れずに付いてくる（前は1回30秒以上止まった） |
 | Control Points と Curvature Map をそれぞれオンにして、面を G で動かす（v0.95.10） | 動きがカクつかない。Control Points は止めて約0.3秒後に描き直される。Curvature Map は動かしている間もときどき更新される |
 | Seam Colors をオンにしたあと Check Continuity、続けて Diagnose（v0.95.11） | どちらもほぼ一瞬で結果が出る。Seam Colors の色・一覧の値は前と同じ |
+| Control Points・Seam Colors・Curvature Comb をそれぞれオンにして、視点を回す（v0.95.12） | 線や点が前と同じに見え、回転がなめらか。面を動かしたあとも線が正しい位置に描き直される |
 | 判断してほしいこと | Curves 欄のボタンの並びと名前は分かりやすいか。Curve Pull の既定の範囲は妥当か |
 
 ## 11. Fill Hole の Quad Cap（v0.88.0〜v0.90.4。筒の端のフタ）

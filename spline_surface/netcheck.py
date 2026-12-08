@@ -13,9 +13,9 @@ import bpy
 from bpy.app.handlers import persistent
 import gpu
 import numpy as np
-from gpu_extras.batch import batch_for_shader
 
 from .bridge.read_curves import read_polyline
+from .drawcache import Batches, strips_to_segments
 from .core.network import diagnose_network
 from .rebuild import BOUNDARY_TYPES, network_tolerance
 
@@ -89,6 +89,9 @@ def refresh(context):
                 area.tag_redraw()
 
 
+_BATCHES = Batches()
+
+
 def _draw():
     if not _state["lines"]:
         return
@@ -97,11 +100,17 @@ def _draw():
     shader.uniform_float("viewportSize", (region.width, region.height))
     gpu.state.blend_set('ALPHA')
     gpu.state.depth_test_set('NONE')
-    for pts, color, width in _state["lines"]:
+    lines = _state["lines"]
+
+    def make():
+        groups = {}
+        for pts, color, width in lines:
+            groups.setdefault((tuple(color), width), []).append(pts)
+        return {k: ('LINES', {"pos": strips_to_segments(v)}) for k, v in groups.items()}
+    for (color, width), batch in _BATCHES.get(shader, lines, make).items():
         shader.uniform_float("color", color)
         shader.uniform_float("lineWidth", width)
-        batch_for_shader(shader, 'LINE_STRIP',
-                         {"pos": np.asarray(pts, np.float32)}).draw(shader)
+        batch.draw(shader)
     gpu.state.blend_set('NONE')
 
 

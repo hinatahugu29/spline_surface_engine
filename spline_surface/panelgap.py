@@ -16,8 +16,8 @@ import bpy
 from bpy.app.handlers import persistent
 import gpu
 import numpy as np
-from gpu_extras.batch import batch_for_shader
 
+from .drawcache import Batches
 from .core.gap import edge_normals, even_gap_net, find_gap_pairs, measure_gap
 from .recipe import (EDGE_KEYS, META_KEY, edge_polyline, hand_edited_net, raw_meta, replace_net,
                      store_meta, surface_edges, world_net)
@@ -64,6 +64,9 @@ def refresh(context):
                 area.tag_redraw()
 
 
+_BATCHES = Batches()
+
+
 def _draw():
     if not _state["joints"]:
         return
@@ -74,16 +77,23 @@ def _draw():
     shader.uniform_float("lineWidth", 2.5)
     gpu.state.blend_set('ALPHA')
     gpu.state.depth_test_set('NONE')
-    for j in _state["joints"]:
-        a, b, g = j["rungs"]
-        good = np.abs(g - s.pgap_target) <= s.pgap_tolerance
-        for flag, color in ((True, GOOD), (False, OFF)):
-            sel = good == flag
-            if not sel.any():
-                continue
-            pos = np.stack([a[sel], b[sel]], axis=1).reshape(-1, 3).astype(np.float32)
-            shader.uniform_float("color", color)
-            batch_for_shader(shader, 'LINES', {"pos": pos}).draw(shader)
+    joints, target, tolerance = _state["joints"], s.pgap_target, s.pgap_tolerance
+
+    def make():
+        out = {}
+        for flag in (True, False):
+            pos = []
+            for j in joints:
+                a, b, g = j["rungs"]
+                sel = (np.abs(g - target) <= tolerance) == flag
+                if sel.any():
+                    pos.append(np.stack([a[sel], b[sel]], axis=1).reshape(-1, 3))
+            out[flag] = ('LINES', {"pos": np.concatenate(pos).astype(np.float32)
+                                   if pos else np.zeros((0, 3), np.float32)})
+        return out
+    for flag, batch in _BATCHES.get(shader, (joints, target, tolerance), make).items():
+        shader.uniform_float("color", GOOD if flag else OFF)
+        batch.draw(shader)
     gpu.state.blend_set('NONE')
 
 
