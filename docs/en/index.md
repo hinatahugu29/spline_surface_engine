@@ -82,7 +82,7 @@ title: User guide
 <h2>Checking the result</h2>
 <ol>
   <li><strong>Diagnose</strong> with nothing selected: problems worst first, each with a suggested fix. Tick the ones you meant (a deliberate crease) and they stay hidden.</li>
-  <li><strong>Seam Colors</strong>: every seam in its grade (G2 green, G1 yellow, G0 red).</li>
+  <li><strong>Seam Colors</strong>: every seam in its grade (G2 green, G1 yellow, G0 red). While you move patches it keeps the last colours and measures again about 0.3 seconds after you stop; only seams of patches that changed are measured again.</li>
   <li><strong>Zebra</strong>: stripes should not break or suddenly change width at a seam.</li>
   <li><strong>Curvature Comb</strong>: the outline of the comb should be smooth. Check curves before building surfaces; it is easier to fix there.</li>
   <li><strong>Check Continuity</strong>: the numbers for each seam, with a button that jumps to it.</li>
