@@ -54,16 +54,21 @@ class Curve:
         self.P = np.linalg.lstsq(B, bent, rcond=None)[0]
 
 
-def _closest(a, b, samples=400, flat=None):
+def _closest(a, b, samples=400, flat=None, A=None, B=None):
     """(t_a, t_b, distance) of the closest approach between two curves.
 
     With `flat` (a unit normal) distances are measured after projecting out
     that direction: curves that cross when seen along it count as crossing.
+    A, B: the curves' samples at `samples` even parameters, already projected
+    with `flat` (_find_crossings makes them once per curve, not once per pair).
     """
     keep = (lambda X: X) if flat is None else (lambda X: X - np.outer(X @ flat, flat))
     t = np.linspace(0.0, 1.0, samples)
-    A, B = keep(a(t)), keep(b(t))
-    D = np.linalg.norm(A[:, None] - B[None], axis=2)
+    A = keep(a(t)) if A is None else A
+    B = keep(b(t)) if B is None else B
+    # squared distances by a matrix product: the (n, n, 3) differences were most
+    # of Curve Network's time (v0.95.9)
+    D = (A * A).sum(1)[:, None] + (B * B).sum(1)[None] - 2.0 * (A @ B.T)
     i, j = np.unravel_index(np.argmin(D), D.shape)
     ta, tb = t[i], t[j]
     for _ in range(20):  # Gauss-Newton on |a(ta) - b(tb)|^2 (projected)
@@ -89,11 +94,19 @@ def _find_crossings(curves, tol, normal):
     With `normal`, pairs that only cross when seen along it count too.
     """
     crosses = {}
+    t = np.linspace(0.0, 1.0, 400)
+    S = [c(t) for c in curves]
+    F = [X - np.outer(X @ normal, normal) for X in S] if normal is not None else None
+    lo = [X.min(0) - tol for X in (F or S)]
+    hi = [X.max(0) + tol for X in (F or S)]
     for a in range(len(curves)):
         for b in range(a + 1, len(curves)):
-            ta, tb, d = _closest(curves[a], curves[b])
+            # boxes apart (seen along the normal, if any): no crossing either way
+            if np.any(lo[a] > hi[b] + tol) or np.any(lo[b] > hi[a] + tol):
+                continue
+            ta, tb, d = _closest(curves[a], curves[b], A=S[a], B=S[b])
             if d > tol and normal is not None:
-                ta, tb, d2 = _closest(curves[a], curves[b], flat=normal)
+                ta, tb, d2 = _closest(curves[a], curves[b], flat=normal, A=F[a], B=F[b])
                 if d2 > tol:
                     continue
                 d = float(np.linalg.norm(curves[a](ta)[0] - curves[b](tb)[0]))

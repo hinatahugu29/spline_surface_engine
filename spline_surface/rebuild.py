@@ -320,10 +320,46 @@ def network_tolerance(polys, settings):
     return settings.gap_tolerance * 0.5 * size + 1e-6
 
 
+_NETWORKS = {}    # (continuity, gap tolerance, the curves' shapes) -> (cells, info)
+
+
+def _curve_shape(ob):
+    """Bytes that change when the curve's shape or placement does (its control
+    points, handles and matrix), read without sampling it; None if it is not a
+    curve object (then the network is built every time)."""
+    if ob.type != 'CURVE':
+        return None
+    parts = [np.array(ob.matrix_world, dtype=float).tobytes()]
+    for sp in ob.data.splines:
+        parts.append(("%s %d %d %d" % (sp.type, sp.use_cyclic_u, sp.order_u,
+                                      sp.resolution_u)).encode())
+        for coll, attrs, width in ((sp.bezier_points, ("co", "handle_left", "handle_right"), 3),
+                                   (sp.points, ("co",), 4)):
+            for attr in attrs:
+                a = np.empty(len(coll) * width, dtype=np.float32)
+                coll.foreach_get(attr, a)
+                parts.append(a.tobytes())
+    return b"|".join(parts)
+
+
 def compute_network(sources, meta, settings, depsgraph):
-    """All cells of a curve network: ([(i, j, net, orders)], info)."""
-    polys = [read_polyline(o, depsgraph, 120) for o in sources]
-    return build_network(polys, network_tolerance(polys, settings), meta["continuity"])
+    """All cells of a curve network: ([(i, j, net, orders)], info).
+
+    Every cell keeps the same recipe and takes its own part, so Live Update
+    built the whole network once per cell: moving one curve point of an 8 x 8
+    network took 34 seconds (49 cells, each building all 49). The result is
+    kept for the curves' current shapes (v0.95.9)."""
+    shapes = [_curve_shape(o) for o in sources]
+    key = (meta["continuity"], settings.gap_tolerance, tuple(shapes))
+    got = _NETWORKS.get(key) if None not in shapes else None
+    if got is None:
+        polys = [read_polyline(o, depsgraph, 120) for o in sources]
+        got = build_network(polys, network_tolerance(polys, settings), meta["continuity"])
+        if len(_NETWORKS) >= 8:
+            _NETWORKS.pop(next(iter(_NETWORKS)))
+        _NETWORKS[key] = got
+    cells, info = got
+    return [(i, j, np.array(net), orders) for i, j, net, orders in cells], dict(info)
 
 
 RECIPES = {}

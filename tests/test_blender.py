@@ -2730,11 +2730,19 @@ def run():
     vl.update()
     before = [world_net(o)[0].copy() for o in cells]
     bp = net_curves[0].data.splines[0].bezier_points[2]
-    bp.co.z += 0.02  # small: the curves must still cross
-    vl.update()
+    from spline_surface import rebuild as rebuild_mod
+    built = []
+    real_build = rebuild_mod.build_network
+    rebuild_mod.build_network = lambda *a, **k: built.append(1) or real_build(*a, **k)
+    try:
+        bp.co.z += 0.02  # small: the curves must still cross
+        vl.update()
+    finally:
+        rebuild_mod.build_network = real_build
     moved = max(np.abs(world_net(o)[0] - b).max() for o, b in zip(cells, before))
-    print("network follows curve", moved)
+    print("network follows curve", moved, "- network built %d time(s) for %d cells" % (len(built), len(cells)))
     assert moved > 0.005
+    assert len(built) == 1, built      # v0.95.9: once, not once per cell
     # curve grid starter -> curve network, all inner seams G2
     from spline_surface import zebra as zebra_mod
     bpy.context.scene.cursor.location = (0, -60, 0)
