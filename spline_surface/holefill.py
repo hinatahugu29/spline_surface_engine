@@ -7,7 +7,7 @@ from .core.orient import flip_net, part_flips
 from . import pick
 from . import zebra
 from .recipe import (iso_lines, store_meta, surface_edges, world_net)
-from .rebuild import compute_fill
+from .rebuild import compute_fills
 
 
 LAYOUTS = ['AUTO', 'GRID', 'RADIAL', 'QUAD']
@@ -21,7 +21,8 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                       "around it, then Enter. Four sides give one patch, other counts "
                       "one patch per side around a centre, a smooth outline (a tube end) five patches (more where "
                       "straight runs meet arcs). Gaps between the picked edges are joined by "
-                      "curves (the crotches between pipes). L: layout (Auto, Grid, Radial, Quad Cap), "
+                      "curves (the crotches between pipes). Picking the whole ends of three or more "
+                      "tubes (a branching) fills it front and back at once. L: layout (Auto, Grid, Radial, Quad Cap), "
                       "G: close gaps")
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -108,8 +109,9 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
         if len(keys) >= 2:
             self._set_picks(keys)
             try:
-                for net, orders in compute_fill(self._meta(), context.scene.spline_surface):
-                    self._preview += iso_lines(net, orders, count=4, samples=20)
+                for _, parts in compute_fills(self._meta(), context.scene.spline_surface):
+                    for net, orders in parts:
+                        self._preview += iso_lines(net, orders, count=4, samples=20)
             except Exception:
                 # Preview-only: any geometry failure just means no preview.
                 pass
@@ -158,7 +160,7 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                 return {'RUNNING_MODAL'}
             self._set_picks(self._chosen)
             try:
-                compute_fill(self._meta(), context.scene.spline_surface)
+                compute_fills(self._meta(), context.scene.spline_surface)
             except (ValueError, KeyError) as e:
                 # stay in the tool: L (layout), C or the picks may fix it
                 self.report({'WARNING'}, "%s   (layout %s: L to change)"
@@ -190,7 +192,7 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
             self.report({'ERROR'}, "Pick at least two edges")
             return {'CANCELLED'}
         try:
-            parts = compute_fill(meta, settings)
+            fills = compute_fills(meta, settings)
         except (ValueError, KeyError) as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
@@ -199,20 +201,21 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
         made = []
         refs = [world_net(bpy.data.objects[n]) for n, e in zip(meta["sources"], meta["edges"])
                 if e != 'CURVE']
-        turns = part_flips(refs, parts, min(settings.gap_tolerance, 0.02))
-        for i, ((net, orders), turned) in enumerate(zip(parts, turns)):
-            if turned:                     # face like the patches around the hole
-                net = flip_net(net)
-            name = meta["sources"][0] + "_fill"
-            cu = build_surface_data(name, net, settings.resolution, orders, origin='centre')
-            if patch_src is not None:
-                for mat in zebra.real_materials(patch_src):
-                    cu.materials.append(mat)
-            ob = new_patch_object(name, cu)
-            context.collection.objects.link(ob)
-            store_meta(ob, dict(meta, part=i, parts=len(parts),
-                                **({"normal_flip": True} if turned else {})))
-            made.append(ob)
+        for fill_meta, parts in fills:
+            turns = part_flips(refs, parts, min(settings.gap_tolerance, 0.02))
+            for i, ((net, orders), turned) in enumerate(zip(parts, turns)):
+                if turned:                     # face like the patches around the hole
+                    net = flip_net(net)
+                name = meta["sources"][0] + "_fill"
+                cu = build_surface_data(name, net, settings.resolution, orders, origin='centre')
+                if patch_src is not None:
+                    for mat in zebra.real_materials(patch_src):
+                        cu.materials.append(mat)
+                ob = new_patch_object(name, cu)
+                context.collection.objects.link(ob)
+                store_meta(ob, dict(fill_meta, part=i, parts=len(parts),
+                                    **({"normal_flip": True} if turned else {})))
+                made.append(ob)
         for o in context.selected_objects:
             o.select_set(False)
         for ob in made:

@@ -71,10 +71,10 @@ def _split_ngons(bm):
             cosang = a.dot(b) / max(a.length * b.length, 1e-30)    # -1 for a straight corner
             if cosang < best:
                 best, best_i = cosang, i
-        # The far corner nearest the opposite one whose cut leaves both parts
-        # some area: with several stitched vertices in a row, the opposite corner
-        # can sit on that same straight side, and the cut then splits off a face
-        # of collinear vertices (area 0: To Mesh made one on the body sample).
+        # The far corner whose cut leaves both parts the best shape: with several
+        # stitched vertices in a row, the opposite corner can sit on that same
+        # straight side, and the cut then splits off a face of collinear
+        # vertices (area 0: To Mesh made one on the body sample).
         pts = [lp.vert.co for lp in loops]
 
         def area(idx):
@@ -82,15 +82,22 @@ def _split_ngons(bm):
             for a, b in zip(idx, idx[1:]):
                 s = s + pts[a].cross(pts[b])
             return 0.5 * s.length
-        whole = max(area(list(range(n))), 1e-30)
-        j = None
-        for k in sorted(range(2, n - 1), key=lambda k: abs(k - n // 2)):
+        def shape(idx):
+            # area against the perimeter squared: 0 for a sliver of (nearly)
+            # collinear vertices. Several stitched vertices in a row along a
+            # curved seam leave slivers whose area passes any fixed share; one
+            # of them stands across the surface and turned the vertex normals
+            # beside it 45 deg (the bench's corner_unequal, v0.95.17)
+            per = sum((pts[b] - pts[a]).length for a, b in zip(idx, idx[1:] + idx[:1]))
+            return area(idx) / max(per * per, 1e-30)
+        j, j_shape = None, 0.0
+        for k in range(2, n - 1):
             jj = (best_i + k) % n
             one = [(best_i + s) % n for s in range(k + 1)]
             two = [(best_i + k + s) % n for s in range(n - k + 1)]
-            if min(area(one), area(two)) > 1e-4 * whole:   # (float32 noise: ~1e-6)
-                j = jj
-                break
+            q = min(shape(one), shape(two)) * (1.0 - 1e-3 * abs(k - n // 2))   # ties: the opposite
+            if q > j_shape:
+                j, j_shape = jj, q
         if j is None:
             j = (best_i + n // 2) % n
         try:

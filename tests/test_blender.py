@@ -1354,9 +1354,97 @@ def fill_pipe_cross_gaps():
     print("after moving a pipe: %d crotch seams (gap %.1e), %d pipe seams (gap %.1e)"
           % (len(across), max(r_["gap"] for r_ in across), len(outer), max(r_["gap"] for r_ in outer)))
     assert len(across) == 8 and len(outer) == 16 and max(r_["gap"] for r_ in outer) < 1e-5
+    # v0.95.17: all eight end edges picked at once: Fill Hole sees four tube ends
+    # and fills front and back (here top and bottom) itself, cutting each end
+    # towards its neighbours (core.tubes)
+    for o in fills[True] + fills[False]:
+        bpy.data.objects.remove(o)
+    before = set(bpy.data.objects.keys())
+    assert bpy.ops.spline_surface.fill_hole(
+        picks=";".join("%s:V0" % o.name for o in halves[True] + halves[False])) == {'FINISHED'}
+    both = [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]
+    metas = [json.loads(o[META_KEY]) for o in both]
+    assert sorted(m["half"] for m in metas) == [0] * 8 + [1] * 8, len(both)
+    fills = {True: [o for o, m in zip(both, metas) if m["half"] == 0],
+             False: [o for o, m in zip(both, metas) if m["half"] == 1]}
+    up, down = {o.name for o in fills[True]}, {o.name for o in fills[False]}
+    across, outer, worst = seams()
+    print("pipe cross, all ends at once: %d crotch seams (gap %.1e, %.3f deg), %d pipe seams, "
+          "worst %.3f deg" % (len(across), max(r_["gap"] for r_ in across),
+                              max(r_["angle"] for r_ in across), len(outer), worst))
+    assert len(across) == 8 and all(r_["gap"] < 1e-5 and r_["angle"] < 0.35 for r_ in across), across
+    assert len(outer) == 16 and worst < 0.5, (len(outer), worst)
+    for o in halves[True] + halves[False]:
+        if o.name.startswith("PG0"):
+            o.location.x -= 0.5          # and they follow the pipe (Live Update)
+    bpy.context.view_layer.update()
+    across, outer, worst = seams()
+    assert len(across) == 8 and len(outer) == 16 and max(r_["gap"] for r_ in outer) < 1e-5
+    assert all(r_["gap"] < 1e-5 for r_ in across)
     for o in fills[True] + fills[False] + halves[True] + halves[False]:
         bpy.data.objects.remove(o)
     settings.live_update = live_was
+
+
+def fill_tube_branch():
+    """A trunk splitting into two and into three (test-18, test-17; v0.95.17):
+    every tube in halves, the trunk split left/right, so its seam lines face
+    the branches' plane. Picking all the ends fills front and back at once,
+    cut towards the neighbours: folded up to 89 deg when the halves were
+    picked as they lie, now every seam within a few degrees."""
+    from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
+    from spline_surface.core.bezier import bernstein
+    from spline_surface.matching import measure_seams
+    from spline_surface.recipe import META_KEY, raw_meta, store_meta
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    base = np.array([0.0, 0.0, 3000.0])
+
+    def tube(name, start, axis, phase, length=3.0, r=1.0):
+        axis = np.asarray(axis, float) / np.linalg.norm(axis)
+        e1 = np.cross(axis, [0.0, 1.0, 0.0] if abs(axis[1]) < 0.9 else [1.0, 0.0, 0.0])
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(axis, e1)
+        obs = []
+        for h in (0, 1):
+            a = phase + (t + h) * np.pi
+            ring = r * (np.cos(a)[:, None] * e1 + np.sin(a)[:, None] * e2)
+            pts = base + np.asarray(start)[None, None] + ring[:, None]                 + (length * t)[None, :, None] * axis[None, None]
+            net = np.stack([pinv @ pts[..., c] @ pinv.T for c in range(3)], -1)
+            for row in (0, -1):          # the seam lines exact, so the halves meet
+                net[row] = np.stack([pinv @ pts[row, :, c] for c in range(3)], -1)
+            cu = build_surface_data(name + str(h), net, 12, (6, 6), origin='centre')
+            ob = new_patch_object(cu.name, cu)
+            bpy.context.collection.objects.link(ob)
+            store_meta(ob, raw_meta(net, (6, 6)))
+            obs.append(ob)
+        return obs
+    settings = bpy.context.scene.spline_surface
+    for branches in (((-1.0, 0.0, 1.0), (1.0, 0.0, 1.0)),
+                     ((-1.0, 0.6, 1.0), (1.0, 0.6, 1.0), (0.0, -1.0, 1.0))):
+        trunk = tube("TB", (0.0, 0.0, -3.0), (0, 0, -1), 0.0)       # V0 at z = -3, halves left/right
+        tubes = [trunk]
+        for i, d in enumerate(branches):
+            d = np.array(d) / np.linalg.norm(d)
+            tubes.append(tube("BR%d" % i, d * 2.2 + np.array([0, 0, -0.4]), d, np.pi / 2))
+        picks = [o.name + ":V0" for tb in tubes for o in tb]
+        before = set(bpy.data.objects.keys())
+        assert bpy.ops.spline_surface.fill_hole(picks=";".join(picks)) == {'FINISHED'}
+        made = [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]
+        halves = sorted(json.loads(o[META_KEY])["half"] for o in made)
+        assert halves.count(0) == halves.count(1) == 2 * len(tubes), halves
+        nets = {o.name: world_net(o) for tb in tubes for o in tb}
+        nets.update({o.name: world_net(o) for o in made})
+        fm = {o.name for o in made}
+        rows = [r_ for r_ in measure_seams(nets, settings)
+                if r_["grade"] != "open" and (r_["a"] in fm or r_["b"] in fm)]
+        worst = max(min(r_["angle"], 180 - r_["angle"]) for r_ in rows)
+        gap = max(r_["gap"] for r_ in rows)
+        print("tube branch into %d: %d fills, %d seams, worst %.2f deg, gap %.1e"
+              % (len(branches), len(made), len(rows), worst, gap))
+        assert worst < 3.0 and gap < 1e-4, (worst, gap)   # (3000 from the origin: float32)
+        for o in made + [o for tb in tubes for o in tb]:
+            bpy.data.objects.remove(o)
 
 
 def fill_concave_l():
@@ -1768,6 +1856,18 @@ def split_ngons_no_slivers():
     areas = [f.calc_area() for f in bm.faces]
     assert all(len(f.verts) <= 4 for f in bm.faces)
     assert min(areas) > 1e-6, areas
+    bm.free()
+    # v0.95.17: stitched vertices in a row along a curved seam: no sliver standing
+    # across the surface (one turned the vertex normals beside it 45 deg)
+    a = np.linspace(-0.4, 0.4, 6)
+    seam = [(float(np.sin(x)), 0.0, float(np.cos(x)) - 1.0) for x in a]     # in y = 0, bent
+    ring = seam + [(0.4, 0.3, -0.08), (-0.4, 0.3, -0.08)]
+    bm = bmesh.new()
+    bm.faces.new([bm.verts.new(p) for p in ring])
+    _split_ngons(bm)
+    on_seam = {v for v in bm.verts if abs(v.co.y) < 1e-9}
+    flat = [f for f in bm.faces if set(f.verts) <= on_seam]
+    assert all(len(f.verts) <= 4 for f in bm.faces) and not flat, [len(f.verts) for f in flat]
     bm.free()
 
 
@@ -3743,6 +3843,7 @@ def run():
     fill_rounded_rect()
     fill_pipe_cross()
     fill_pipe_cross_gaps()
+    fill_tube_branch()
     fill_concave_l()
     fill_dome_pentagon()
     curve_shaping_ops()

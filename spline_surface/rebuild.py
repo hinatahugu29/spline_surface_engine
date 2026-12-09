@@ -15,6 +15,7 @@ from .core.coons import close_loop, coons_net, loop_to_sides, orient_loop, snap_
 from .core.blend import blend_curve_net, blend_insert_net, blend_net, blend_via_net
 from .core.corner import corner_net
 from .core.fill import fill_patches, side_from_curve, side_from_patch
+from .core.tubes import tube_halves, tube_rings
 from .core.fillet import fillet_net, multi_fillet
 from .core.flange import flange_net
 from .core.sweep import sweep_net
@@ -128,7 +129,7 @@ _FILLS_KEEP = 16
 _FILL_KEYS = ("sources", "edges", "continuity", "tension", "layout", "merge", "quad_cap",
               "curve_planes", "fair_inside", "split_concave", "aim_curved", "corner_reach",
               "cusp_smooth", "close_gaps", "fair_spaced", "spoke_curv", "fine", "any_order",
-              "rim_bend", "spoke_bend")
+              "rim_bend", "spoke_bend", "tubes", "half")
 
 
 def compute_fill(meta, settings):
@@ -162,11 +163,38 @@ def compute_fill(meta, settings):
                 side = side_from_patch(P, orders, edge)
             size = max(size, np.ptp(pts, axis=0).max())
             sides.append(side)
+        if meta.get("tubes"):     # the ends of branching tubes: front or back (core.tubes)
+            sides = tube_halves(sides, settings.gap_tolerance * 0.1 * size + 1e-6)[meta["half"]]
         parts = _fill_parts(meta, settings, sides, size)
         if len(_FILLS) >= _FILLS_KEEP:
             _FILLS.pop(next(iter(_FILLS)))
         _FILLS[key] = parts
     return [(np.array(net), orders) for net, orders in parts]
+
+
+def tube_ends(meta, settings):
+    """How many tube ends (closed rings, three or more) the picked edges make, else 0."""
+    if any(e == 'CURVE' for e in meta["edges"]):
+        return 0
+    sides, size = [], 0.0
+    for name, edge in zip(meta["sources"], meta["edges"]):
+        ob = bpy.data.objects.get(name)
+        if ob is None:
+            return 0
+        P, orders = world_net(ob)
+        size = max(size, np.ptp(P.reshape(-1, 3), axis=0).max())
+        sides.append(side_from_patch(P, orders, edge))
+    rings = tube_rings(sides, settings.gap_tolerance * 0.1 * size + 1e-6)
+    return len(rings) if rings else 0
+
+
+def compute_fills(meta, settings):
+    """[(meta, parts)]: the fill a Fill Hole recipe makes, or, where the picked
+    edges are the whole ends of three or more tubes, its front and back."""
+    if meta.get("tubes") is None and tube_ends(meta, settings):
+        return [(m, compute_fill(m, settings)) for m in (dict(meta, tubes=True, half=h)
+                                                         for h in (0, 1))]
+    return [(meta, compute_fill(meta, settings))]
 
 
 def _fill_parts(meta, settings, sides, size):
