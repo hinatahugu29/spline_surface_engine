@@ -201,10 +201,24 @@ def _chord_params(G, axis):
     return t / max(t[-1], 1e-12)
 
 
-def merge_grid(grid, samples=24, detail=1.0):
-    """One NURBS net fitted through a grid of patches. Returns (net, orders, max error)."""
+MERGE_TOL = 5e-5   # merge_grid refines until it strays at most this much (of the size)
+
+
+def merge_grid(grid, samples=None, detail=1.0, tol=MERGE_TOL):
+    """One NURBS net fitted through a grid of patches. Returns (net, orders, max error).
+
+    A patch here has evenly spaced knots, so the originals' seams (Bezier
+    pieces meeting G1 or G2) cannot be kept exactly: the fit only comes close.
+    It starts from as many points as the originals have (times `detail`) and
+    adds points along whichever way strays more until the fit is within `tol`
+    of the size (or MAX_POINTS), preferring the fewest points. With just the originals' count, three 6 x 6
+    patches merged into an S (test-16) strayed 1.2% of their size and the
+    merged patch rippled (curvature changing sign 6 times instead of once).
+    """
     ni = max(c[0] for c in grid) + 1
     nj = max(c[1] for c in grid) + 1
+    if samples is None:   # enough samples for MAX_POINTS each way (least squares stays determined)
+        samples = max(24, -(-2 * MAX_POINTS // min(ni, nj)))
     s = np.linspace(0.0, 1.0, samples + 1)
     U, V = np.meshgrid(s, s, indexing="ij")
     G = np.zeros((ni * samples + 1, nj * samples + 1, 3))
@@ -213,6 +227,8 @@ def merge_grid(grid, samples=24, detail=1.0):
         G[i * samples:(i + 1) * samples + 1, j * samples:(j + 1) * samples + 1] = pts
     k = min(MAX_ORDER, max(max(o) for _, o, _ in grid.values()))
     ku = kv = max(k, 4)
+    size = max(float(np.ptp(G.reshape(-1, 3), axis=0).max()), 1e-12)
+    cap = [min(MAX_POINTS, G.shape[0] // 2), min(MAX_POINTS, G.shape[1] // 2)]
 
     def count(axis):
         # As many points as the originals have along that way (seams counted once).
@@ -220,14 +236,35 @@ def merge_grid(grid, samples=24, detail=1.0):
         for a in range(ni if axis == 0 else nj):
             cells = [v for c, v in grid.items() if c[axis] == a]
             total += max(v[0].shape[axis] for v in cells) - 1
-        n = int(round(total * detail))
-        # Stay well below the sample count so the least-squares fit is determined.
-        return int(np.clip(n, ku, min(MAX_POINTS, G.shape[axis] // 2)))
+        return int(np.clip(int(round(total * detail)), ku, cap[axis]))
+
+    tu, tv = _chord_params(G, 0), _chord_params(G, 1)
+
+    def fit(nu, nv):
+        Bu, Bv = basis_matrix(nu, ku, tu), basis_matrix(nv, kv, tv)
+        # two matrix products (einsum over all three at once took 0.06 s a fit)
+        net = np.einsum("ijd,bj->ibd", np.einsum("ia,abd->ibd", np.linalg.pinv(Bu), G),
+                        np.linalg.pinv(Bv))
+        back = np.einsum("ijd,bj->ibd", np.einsum("ai,ijd->ajd", Bu, net), Bv)
+        return net, float(np.linalg.norm(back - G, axis=-1).max())
 
     nu, nv = count(0), count(1)
-    tu, tv = _chord_params(G, 0), _chord_params(G, 1)
-    Bu, Bv = basis_matrix(nu, ku, tu), basis_matrix(nv, kv, tv)
-    Pu, Pv = np.linalg.pinv(Bu), np.linalg.pinv(Bv)
-    net = np.einsum("ia,abd,jb->ijd", Pu, G, Pv)
-    fit = np.einsum("ai,ijd,bj->abd", Bu, net, Bv)
-    return net, (ku, kv), float(np.linalg.norm(fit - G, axis=-1).max())
+    net, err = fit(nu, nv)
+    while err > tol * size:
+        tries = []
+        # a quarter more along either way, or half more (a step of a quarter
+        # can land where the fit happens to be no better, and stopped there)
+        for du, dv in ((1, 0), (0, 1), (2, 0), (0, 2), (1, 1)):
+            mu = min(cap[0], nu + du * max(1, nu // 4))
+            mv = min(cap[1], nv + dv * max(1, nv // 4))
+            if (mu, mv) != (nu, nv) and (mu, mv) not in [r[2:] for r in tries]:
+                tries.append(fit(mu, mv) + (mu, mv))
+        if not tries:
+            break
+        good = [r for r in tries if r[1] <= tol * size]
+        best = (min(good, key=lambda r: r[2] * r[3]) if good
+                else min(tries, key=lambda r: r[1]))
+        if best[1] >= err:
+            break
+        net, err, nu, nv = best
+    return net, (ku, kv), err

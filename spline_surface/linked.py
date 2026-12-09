@@ -415,7 +415,8 @@ class SS_OT_merge_patches(bpy.types.Operator):
 
     detail: bpy.props.FloatProperty(
         name="Detail", default=1.0, min=0.25, max=4.0,
-        description="Control points of the merged patch, relative to the originals")
+        description="Control points to start from, relative to the originals; more are "
+                    "added where the fit strays more than 0.005% of the size")
     delete: bpy.props.BoolProperty(
         name="Delete Originals", default=False,
         description="Delete the selected patches instead of hiding them")

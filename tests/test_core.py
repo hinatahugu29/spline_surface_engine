@@ -1199,6 +1199,27 @@ def test_merge_grid():
         pass
     else:
         raise AssertionError("an L shape is not a grid")
+    # three 6 x 6 patches in an S (flat, a G2 S-bend, flat; test-16): with only
+    # the originals' 16 points along it the fit strayed 1.2% of the size and
+    # rippled (curvature changing sign 6 times); it now adds points along u
+    # until within MERGE_TOL, and none across (flat that way)
+    from core.bezier import bernstein
+    from core.diagnose import waviness
+    from core.linked import MERGE_TOL
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    h = lambda x: 0.6 * (6 * x ** 5 - 15 * x ** 4 + 10 * x ** 3)   # G2 at both ends
+    parts = []
+    for x0, x1, z in ((0.0, 1.0, lambda x: 0 * x), (1.0, 1.6, lambda x: h((x - 1.0) / 0.6)),
+                      (1.6, 2.6, lambda x: 0 * x + 0.6)):
+        X, Y = np.meshgrid(x0 + (x1 - x0) * t, t * 1.5, indexing="ij")
+        parts.append((np.stack([pinv @ C @ pinv.T for C in (X, Y, z(X))], -1), (6, 6)))
+    grid = grid_layout(parts, 1e-4)
+    net, orders, err = merge_grid(grid)
+    assert err <= MERGE_TOL * 2.6 + 1e-9, err
+    assert net.shape[1] == 6 and net.shape[0] > 16, net.shape
+    w = waviness(net, orders)
+    assert w["inflections"] <= 1 and w["bumps"] <= 1, w
 
 
 def test_lock_mask():
