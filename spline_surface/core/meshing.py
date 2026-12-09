@@ -49,6 +49,17 @@ def _side_turns(net, orders, samples=48):
     return out
 
 
+# A long edge is made a multiple of the pieces on it only while that raises its
+# count at most this much. On a fill built on another fill's edges (test-15: a
+# pipe junction's 6 patches under two larger Fill Holes) the pieces' count was
+# set by their own far side, the long edge went to 3 x 16 = 48 for 17-24 of its
+# own, and through the edges it shares whole that spread to its neighbours: 2-3
+# times as fine there (11,100 vertices instead of 5,300). Stitched instead, the
+# seam is as smooth in zebra and the mesh has fewer thin triangles (22 under 10
+# deg instead of 75). The pipe ends of test-13 stay within it, so stay quads.
+PIECE_BOOST_MAX = 1.5
+
+
 def segment_counts(patches, resolution, rel_tol=1e-3, curve_detail=0):
     """(segments along u, along v) per patch for an even mesh density.
 
@@ -98,11 +109,14 @@ def segment_counts(patches, resolution, rel_tol=1e-3, curve_detail=0):
     # showed the seam as a dark line (test-13, v0.94.6).
     pieces = [(find((a, _EDGE_DIR[ea])), find((b, _EDGE_DIR[eb])), m)
               for a, ea, b, eb, m, _ in partial_edges(patches, rel_tol)]
+    natural = dict(best)
     for _ in range(8):
         changed = False
         for ra, rb, m in pieces:
             if ra == rb:
                 continue
+            if m * max(best[rb], -(-best[ra] // m)) > PIECE_BOOST_MAX * natural[ra]:
+                continue        # the seam is stitched instead (see PIECE_BOOST_MAX)
             n = min(512 // m, max(best[rb], -(-best[ra] // m)))
             if best[rb] != n or best[ra] != m * n:
                 best[rb], best[ra] = n, m * n

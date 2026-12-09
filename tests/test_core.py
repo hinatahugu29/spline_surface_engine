@@ -2791,3 +2791,30 @@ def test_fill_spoke_bend():
                         sh = find_shared_edge(A, B, 1e-6, oa, ob_)
                         if sh is not None:
                             assert grade(measure(A, B, *sh[:3], oa, ob_)) != 'G0', (len(poly), i, j)
+
+
+def test_segment_counts_piece_boost():
+    """A long edge with m pieces on it is made a multiple of theirs only while
+    that raises its count at most PIECE_BOOST_MAX: pieces whose far side is much
+    longer (a fill on another fill's edges, test-15) left it 2-3 times as fine."""
+    from core.meshing import partial_edges, segment_counts
+
+    def quad(p00, p10, p01, p11):
+        s = np.linspace(0, 1, 6)
+        S, T = np.meshgrid(s, s, indexing="ij")
+        p00, p10, p01, p11 = map(np.array, (p00, p10, p01, p11))
+        return ((1 - S)[..., None] * (1 - T)[..., None] * p00 + S[..., None] * (1 - T)[..., None] * p10
+                + (1 - S)[..., None] * T[..., None] * p01 + S[..., None] * T[..., None] * p11)
+    for spread, boosted in ((0.0, True), (4.0, False)):
+        base = quad((0, 0, 0), (3, 0, 0), (0, 1, 0), (3, 1, 0))
+        pieces = [quad((k, 1, 0), (k + 1, 1, 0), (k - spread, 2, 0), (k + 1 + spread, 2, 0))
+                  for k in range(3)]
+        patches = [(base, (6, 6))] + [(P, (6, 6)) for P in pieces]
+        assert any(m == 3 for *_, m, _ in partial_edges(patches, 1e-3))
+        alone = segment_counts([(base, (6, 6))], 24)[0][0]
+        got = segment_counts(patches, 24)
+        piece_u = got[1][0]
+        if boosted:      # the pieces' count fits: the long edge is 3 times it
+            assert got[0][0] == 3 * piece_u, got
+        else:            # it would be far finer than its own size asks: stitched instead
+            assert got[0][0] < 2 * alone, (got, alone)
