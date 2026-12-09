@@ -1079,6 +1079,30 @@ def test_fill_quad_cap():
             for net, o in parts:
                 w = waviness(net, o)
                 assert (w["inflections"], w["bumps"]) == (0, 0), (kw, w)
+    # tight rounds (a tenth of the short side and less): a new fill (rim_bend)
+    # gives them more of the dome's angle, so the long sides' patches keep no
+    # curvature bump next to them; outlines not that tight are filled as before
+    for kw in (dict(r=0.06), dict(r=0.1), dict(r=0.12), dict(w=3.0, h=1.0, r=0.1),
+               dict(w=1.0, h=1.0, r=0.1), dict(r=0.3), dict(w=3.0, h=1.0, r=0.3)):
+        ring = _rounded_rect_ring(**kw)
+        sides = [side_from_patch(P, (6, 6), 'V0') for P in ring]
+        parts = fill_patches(sides, 'G2', tol=1e-3, layout='QUAD', rim_bend=True)
+        assert len(parts) == 12, (kw, len(parts))
+        worst = max(c["angle"] for net, o in parts[:8] for P in ring
+                    for c in [partial_contact(net, P, 8e-3, o, (6, 6))] if c)
+        assert worst < 0.02, (kw, worst)
+        for a in range(12):
+            for b in range(a):
+                (A, oa), (B, ob_) = parts[a], parts[b]
+                sh = find_shared_edge(A, B, 1e-6, oa, ob_)
+                if sh is not None:
+                    assert grade(measure(A, B, *sh[:3], oa, ob_)) != 'G0', (kw, a, b)
+        for net, o in parts:
+            w = waviness(net, o)
+            assert (w["inflections"], w["bumps"]) == (0, 0), (kw, w)
+        if kw.get("r") >= 0.3:
+            old = fill_patches(sides, 'G2', tol=1e-3, layout='QUAD')
+            assert max(np.abs(a[0] - b[0]).max() for a, b in zip(parts, old)) == 0.0, kw
     # very steep cuts, 63 and 72 deg, on a tube long enough not to fold: fair,
     # G2 inside (above 53 deg the short test tube folded back over its own end,
     # which read as the cap breaking up)
@@ -2717,3 +2741,53 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_fill_spoke_bend():
+    """Holes cut out of a saddle, a dome and a cylinder, filled with a centre
+    point: a new fill (spoke_bend) bends its spokes as the surface does at both
+    ends, so it rebuilds the surface more closely (the bench's saddle_hexagon
+    0.9% of its size off -> 0.6%, dome_pentagon 0.6% -> 0.15%), still G1 inside."""
+    import math
+    from core.bezier import bernstein
+    from core.continuity import find_shared_edge, grade, measure
+    from core.fill import fill_patches, side_from_patch
+    from core.nurbs import eval_points
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+
+    def strips(poly, f):
+        out = []
+        for k in range(len(poly)):
+            a, b = np.array(poly[k]), np.array(poly[(k + 1) % len(poly)])
+            d = (b - a) / np.linalg.norm(b - a)
+            o = np.array([d[1], -d[0]])
+            S, W = np.meshgrid(t, t, indexing="ij")
+            X, Y = a[0] + S * (b - a)[0] + W * 0.6 * o[0], a[1] + S * (b - a)[1] + W * 0.6 * o[1]
+            out.append(np.stack([pinv @ C @ pinv.T for C in (X, Y, f(X, Y))], -1))
+        return out
+
+    def regular(n, rot=0.0):
+        return [(0.9 * math.cos(rot + 2 * math.pi * k / n), 0.9 * math.sin(rot + 2 * math.pi * k / n))
+                for k in range(n)]
+    flags = dict(merge=True, quad=True, curve_planes=True, fair_inside=True, split_concave=True,
+                 aim_curved=True, fair_spaced=True, spoke_curv=True, fine=True, corner_reach=True,
+                 cusp_smooth=True)
+    g = np.linspace(0, 1, 21)
+    a_, b_ = [x.ravel() for x in np.meshgrid(g, g, indexing="ij")]
+    for poly, f, before, after in ((regular(6), lambda x, y: 0.4 * (x * x - y * y), 0.0091, 0.0065),
+                                   (regular(5), lambda x, y: -0.35 * (x * x + y * y), 0.0063, 0.0016),
+                                   (regular(5, 0.3), lambda x, y: -0.3 * x * x, 0.0053, 0.0027)):
+        sides = [side_from_patch(P, (6, 6), 'V0') for P in strips(poly, f)]
+        for bend, limit in ((False, before), (True, after)):
+            parts = fill_patches(sides, 'G2', tol=1e-3, spoke_bend=bend, **flags)
+            err = max(float(np.abs(p[:, 2] - f(p[:, 0], p[:, 1])).max())
+                      for P, o in parts for p in [eval_points(P, o, a_, b_)]) / 1.8
+            assert err < limit, (len(poly), bend, err)
+            if bend:
+                for i in range(len(parts)):
+                    for j in range(i):
+                        (A, oa), (B, ob_) = parts[i], parts[j]
+                        sh = find_shared_edge(A, B, 1e-6, oa, ob_)
+                        if sh is not None:
+                            assert grade(measure(A, B, *sh[:3], oa, ob_)) != 'G0', (len(poly), i, j)

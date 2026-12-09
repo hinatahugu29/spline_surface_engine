@@ -31,6 +31,22 @@ def _contact(Pa, oa, ea, Pb, ob_, eb, tol, samples=120):
     return pa[on.min():on.max() + 1] if len(on) >= 2 else pa
 
 
+_LINES = {}   # (a, b) -> (a's shape, b's shape, edges, partial, the seam's polyline)
+
+
+def _line(keys, r, Pa, oa, Pb, ob_):
+    """The seam's world polyline, kept until either patch changes (the stretch
+    a partial seam touches took 0.23 of 0.3 seconds a refresh on 296 patches)."""
+    want = (keys[r["a"]], keys[r["b"]], r["edge_a"], r["edge_b"], bool(r.get("partial")))
+    got = _LINES.get((r["a"], r["b"]))
+    if got is None or got[:5] != want:
+        line = (_contact(Pa, oa, r["edge_a"], Pb, ob_, r["edge_b"], 2e-3 * r["size"])
+                if r.get("partial") else edge_polyline(Pa, oa, r["edge_a"], 48))
+        got = want + (line,)
+        _LINES[(r["a"], r["b"])] = got
+    return got[5]
+
+
 def shared_seams(context, among=None):
     """[dict(a, b, edge_a, edge_b, grade, measure, polyline)] for visible patches.
 
@@ -40,7 +56,7 @@ def shared_seams(context, among=None):
     `among` (names), only seams with one of those patches. `polyline` follows
     edge_a in world space (only the touching stretch along part of an edge).
     """
-    from .matching import measure_pair, net_key, recipes
+    from .matching import measure_pair, near_pairs, net_key, recipes
     settings = context.scene.spline_surface
     nets = {}
     for ob in context.visible_objects:
@@ -50,21 +66,18 @@ def shared_seams(context, among=None):
             except ValueError:
                 pass
     keys = {n: net_key(*net) for n, net in nets.items()}
-    names = sorted(nets)
     rows = []
-    for i, a in enumerate(names):
-        for b in names[i + 1:]:
-            if among is not None and a not in among and b not in among:
-                continue
-            r = measure_pair(a, b, nets, settings, keys)
-            if r is not None:
-                rows.append(r)
+    for a, b in near_pairs(nets, settings):
+        if among is not None and a not in among and b not in among:
+            continue
+        r = measure_pair(a, b, nets, settings, keys)
+        if r is not None:
+            rows.append(r)
     seams = []
     for r in drop_intended(rows, recipes({r["a"] for r in rows} | {r["b"] for r in rows})):
         (Pa, oa), (Pb, ob_) = nets[r["a"]], nets[r["b"]]
         m = {k: r[k] for k in ("gap", "angle", "curvature", "size")}
-        line = (_contact(Pa, oa, r["edge_a"], Pb, ob_, r["edge_b"], 2e-3 * r["size"])
-                if r.get("partial") else edge_polyline(Pa, oa, r["edge_a"], 48))
+        line = _line(keys, r, Pa, oa, Pb, ob_)
         seams.append({"a": r["a"], "b": r["b"], "edge_a": r["edge_a"], "edge_b": r["edge_b"],
                       "grade": r["grade"], "measure": m, "polyline": line,
                       "partial": bool(r.get("partial"))})

@@ -205,17 +205,38 @@ def _measure_pair(a, b, nets, settings):
     return {"a": a, "b": b, "edge_a": shared[0], "edge_b": shared[1], "grade": grade(m), **m}
 
 
+def near_pairs(nets, settings):
+    """The pairs (a, b), a < b, of `nets` whose control hulls' boxes come close
+    enough for _measure_pair to measure them: the same test it starts with, for
+    every pair at once. Seam Colors on 148 patches went through all 10,700 pairs
+    one by one (0.9 of its 2.6 seconds, v0.95.14)."""
+    names = sorted(nets)
+    if len(names) < 2:
+        return []
+    pts = [nets[n][0].reshape(-1, 3) for n in names]
+    lo = np.array([p.min(0) for p in pts])
+    hi = np.array([p.max(0) for p in pts])
+    out = []
+    for i, a in enumerate(names[:-1]):
+        j = np.arange(i + 1, len(names))
+        # as _measure_pair: size of both together, its tolerance and pad
+        size = (np.maximum(hi[i], hi[j]) - np.minimum(lo[i], lo[j])).max(1)
+        tol = np.maximum(size * settings.gap_tolerance, 1e-6)
+        pad = np.maximum(tol, 1e-3 * size)[:, None]
+        apart = (np.any(lo[i] - pad > hi[j], axis=1) | np.any(lo[j] - pad > hi[i], axis=1))
+        out += [(a, names[q]) for q in j[~apart]]
+    return out
+
+
 def measure_seams(nets, settings):
     """[dict(a, b, edge_a, edge_b, grade, gap, angle, curvature, size)] for every
     seam among `nets` ({name: (net, orders)}); see measure_pair."""
-    names = sorted(nets)
-    keys = {n: net_key(*nets[n]) for n in names}
+    keys = {n: net_key(*nets[n]) for n in nets}
     rows = []
-    for i, a in enumerate(names):
-        for b in names[i + 1:]:
-            r = measure_pair(a, b, nets, settings, keys)
-            if r is not None:
-                rows.append(r)
+    for a, b in near_pairs(nets, settings):
+        r = measure_pair(a, b, nets, settings, keys)
+        if r is not None:
+            rows.append(r)
     return rows
 
 

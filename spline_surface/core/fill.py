@@ -608,9 +608,51 @@ def _spoke_fields(E, D0, X1, Y1):
     return Xc, Yc
 
 
+def _spoke_bends(loop, alpha, T_mid, dirs, lengths, nc):
+    """Second derivatives of the star's spokes at their two ends (spoke_bend).
+
+    A spoke ran straight out of its side's middle and straight into the centre
+    (zero second derivative at both ends), so on a saddle or a dome it sagged
+    between them and the quads beside it came out too flat (the bench's
+    saddle_hexagon: 0.9% of the hole's size off the saddle, now 0.6%; the
+    dome_pentagon 0.6%, now 0.15%). At the foot it now
+    bends as the side's cross curvature row says (the quad's own side carries
+    that row, so the corner is compatible); at the centre as one quadratic form
+    fitted to all the feet's normal curvatures along their spokes (the same
+    form for every spoke, so the quads still meet in one tangent plane)."""
+    N = len(loop)
+    foot, kappa = [], []
+    for i, side in enumerate(loop):
+        (E, T, A), k = side[0][:3], side[1]
+        if T is None or A is None:
+            foot.append(np.zeros(3))
+            kappa.append(None)
+            continue
+        a_mid = basis_matrix(len(E), k, 0.5)[0] @ A
+        foot.append(alpha[i] ** 2 * a_mid)
+        t2 = float(np.dot(T_mid[i], T_mid[i]))
+        kappa.append(float(np.dot(a_mid, nc)) / max(t2, 1e-24))
+    have = [i for i in range(N) if kappa[i] is not None]
+    centre = [np.zeros(3)] * N
+    if len(have) >= 3:
+        e1 = dirs[have[0]] - np.dot(dirs[have[0]], nc) * nc
+        e1 /= max(np.linalg.norm(e1), 1e-12)
+        e2 = np.cross(nc, e1)
+        rows = []
+        for i in have:
+            x, y = float(np.dot(dirs[i], e1)), float(np.dot(dirs[i], e2))
+            rows.append([x * x, 2 * x * y, y * y])
+        q, *_ = np.linalg.lstsq(np.array(rows), np.array([kappa[i] for i in have]), rcond=None)
+        for i in range(N):
+            x, y = float(np.dot(dirs[i], e1)), float(np.dot(dirs[i], e2))
+            kc = q[0] * x * x + 2 * q[1] * x * y + q[2] * y * y
+            centre[i] = kc * lengths[i] ** 2 * nc
+    return foot, centre
+
+
 def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=(),
                 fair=False, aim_curved=False, corner_reach=False, spoke_curv=False,
-                points=STAR_POINTS):
+                points=STAR_POINTS, spoke_bend=False):
     # fair: False, True, or 'spaced' (quad_net's fair over the points' spacing)
     """One quad per corner of an N-sided loop, around a shared centre point.
 
@@ -715,12 +757,17 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
         dirs.append(dc / max(np.linalg.norm(dc), 1e-12))
         lengths.append(L)
 
+    bend_foot, bend_centre = [np.zeros(3)] * N, [np.zeros(3)] * N
+    if spoke_bend and continuity == 'G2' and not cusped:
+        bend_foot, bend_centre = _spoke_bends(loop, alpha, T_mid, dirs, lengths, nc)
     spokes = []
     for i in range(N):
         m, L = mids[i], lengths[i]
         P1 = m + alpha[i] * T_mid[i] / 5.0
         P4 = centre + dirs[i] * L / 5.0
-        E = np.array([m, P1, m + 2 * (P1 - m), centre + 2 * (P4 - centre), P4, centre])
+        # second derivatives at both ends (20 (P2 - 2 P1 + P0) and 20 (P3 - 2 P4 + P5))
+        E = np.array([m, P1, m + 2 * (P1 - m) + bend_foot[i] / 20.0,
+                      centre + 2 * (P4 - centre) + bend_centre[i] / 20.0, P4, centre])
         # Cross fields on both sides of the spoke. At the side's middle both are the
         # half-side's tangent (opposite ways); at the centre each must be the tangent
         # of its own quad's other spoke there. They need not be opposite to be G1,
@@ -951,6 +998,9 @@ CURVATURE_JUMP = 0.25  # where neighbouring sides' curvatures differ by more (re
                        # quad cap cuts its outline there (a straight run meeting an arc)
 JUMP_PIECE_SPANS = 12  # spans of each outline piece the quad cap cuts at such jumps
 JUMP_HARMONICS = 10    # ... and its smooth rim (Lanczos-damped, see rim_smooth)
+RIM_BEND_SHARE = 0.18  # share of the angle round the dome given by the outline's (smoothed)
+RIM_BEND_SMOOTH = 0.04  # turning, smoothed over this share of its length, where its tightest
+RIM_BEND_TIGHT = (0.10, 0.15)  # round is this small against its half width (all of it .. none)
 
 
 def _end_curvature(side, t):
@@ -1043,6 +1093,56 @@ def _jump_pieces(loop, jumps):
     return pieces
 
 
+def _bend_angle_map(pieces, k):
+    """Angle round the dome -> outline position (piece index + its parameter)
+    where the outline's tightest round is small against its half width (a
+    rounded rectangle with corners of a tenth of its short side): part of the
+    angle (RIM_BEND_SHARE) goes by the outline's turning, so the tight rounds
+    get more of the rim's harmonics (with angles by length alone, the long
+    sides' patches each got a curvature bump next to them). The turning is
+    smoothed along the outline (RIM_BEND_SMOOTH), so the rim's speed changes
+    smoothly and the spokes do not crease. None if the outline is not that
+    tight (the outer patches then follow the tube a little more closely).
+    Returns (angles, positions, sectors)."""
+    t = np.linspace(0.0, 1.0, 201)
+    pts, arcs, turns = [], [], []
+    for p in pieces:
+        R = p[0][0]
+        d = basis_matrix(len(R), k, t, 1) @ R
+        q = basis_matrix(len(R), k, t) @ R
+        u = d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
+        pts.append(q)
+        arcs.append(np.linalg.norm(np.diff(q, axis=0), axis=1))
+        turns.append(np.arccos(np.clip((u[1:] * u[:-1]).sum(1), -1.0, 1.0)))
+    seg, ang = np.concatenate(arcs), np.concatenate(turns)
+    total = seg.sum()
+    # how tight: the tightest round (over a few samples) against the half width
+    ring = np.concatenate(pts)
+    q = ring - ring.mean(axis=0)
+    e = np.linalg.svd(q, full_matrices=False)[2][:2]
+    xy = q @ e.T
+    dirs = np.linspace(0.0, np.pi, 90, endpoint=False)
+    width = min(float(np.ptp(xy @ np.array([np.cos(a), np.sin(a)]))) for a in dirs)
+    kappa_raw = np.convolve(ang, np.ones(5), 'same') / np.maximum(np.convolve(seg, np.ones(5), 'same'), 1e-30)
+    tight = 1.0 / max(float(kappa_raw.max()), 1e-30) / max(0.5 * width, 1e-30)
+    lo, hi = RIM_BEND_TIGHT
+    share = RIM_BEND_SHARE * float(np.clip((hi - tight) / (hi - lo), 0.0, 1.0))
+    if share <= 0.0:
+        return None
+    s_mid = np.cumsum(seg) - 0.5 * seg
+    sig = RIM_BEND_SMOOTH * total
+    dist = (s_mid[:, None] - s_mid[None, :] + 0.5 * total) % total - 0.5 * total
+    w = np.exp(-0.5 * (dist / sig) ** 2)
+    kappa = (w @ ang) / np.maximum(w @ seg, 1e-30)
+    dens = (1.0 - share) / total + share * kappa / max(float((kappa * seg).sum()), 1e-30)
+    theta = np.r_[0.0, np.cumsum(dens * seg)]
+    theta *= 2 * np.pi / theta[-1]
+    position = np.r_[0.0, np.concatenate([i + t[1:] for i in range(len(pieces))])]
+    sectors = np.interp(np.arange(len(pieces) + 1), position, theta)
+    sectors[-1] = 2 * np.pi
+    return theta, position, sectors
+
+
 def _hermite5(s):
     """Quintic Hermite basis at s: weights of (f0, f0', f0'', f1, f1', f1'')."""
     s2, s3, s4, s5 = s * s, s ** 3, s ** 4, s ** 5
@@ -1062,7 +1162,7 @@ def _fit_rows(samples, t, n, k):
     return sol[:n]
 
 
-def _quad_cap(loop, continuity, tension, lift=None):
+def _quad_cap(loop, continuity, tension, lift=None, rim_bend=False):
     """Five patches closing a smooth outline without a pole: one in the middle
     and four around it (the layout of a quad-meshed sphere's cap). Where the
     outline's curvature jumps (straight runs meeting arcs), it is cut there
@@ -1094,6 +1194,9 @@ def _quad_cap(loop, continuity, tension, lift=None):
         sizes = [np.linalg.norm(np.diff(basis_matrix(len(p[0][0]), k, np.linspace(0, 1, 101))
                                         @ p[0][0], axis=0), axis=1).sum() for p in pieces]
         sectors = 2 * np.pi * np.r_[0.0, np.cumsum(sizes)] / np.sum(sizes)
+        angle_map = _bend_angle_map(pieces, k) if rim_bend else None
+        if angle_map is not None:
+            sectors = angle_map[2]
         # a rim that runs straight and round in turns needs more harmonics, damped
         # (Lanczos) so they do not ring: cut off at 6, a straight run bowed in
         # and the dome kept that dent next to it (curvature changing sign)
@@ -1102,13 +1205,14 @@ def _quad_cap(loop, continuity, tension, lift=None):
         pieces, k = _equal_quarters(loop)
         sectors = np.arange(5) * np.pi / 2
         damp = np.ones(RIM_HARMONICS + 1)
+        angle_map = None
     S = len(pieces)                 # outer patches
     m = S // 4                      # the middle is m x m patches
     n_piece = len(pieces[0][0][0])  # the inner edges get the same structure
     has_t = pieces[0][0][1] is not None
     has_a = has_t and pieces[0][0][2] is not None and continuity == 'G2'
     return _quad_cap_build(loop, pieces, sectors, damp, k, S, m, n_piece, has_t, has_a,
-                           continuity, tension, lift)
+                           continuity, tension, lift, angle_map)
 
 
 def _equal_quarters(loop):
@@ -1144,7 +1248,7 @@ def _equal_quarters(loop):
 
 
 def _quad_cap_build(loop, pieces, sectors, damp, k, S, m, n_piece, has_t, has_a, continuity,
-                    tension, lift):
+                    tension, lift, angle_map=None):
     """_quad_cap's patches from its outline pieces (S = 4 m of them, piece i
     round the dome from angle sectors[i] to sectors[i + 1]); damp: the weights
     of the smooth rim's harmonics (their count is its length - 1)."""
@@ -1191,8 +1295,12 @@ def _quad_cap_build(loop, pieces, sectors, damp, k, S, m, n_piece, has_t, has_a,
     def rim(theta):
         """Boundary rows (E, a T, a^2 A) at angles theta (array), a T of length tension * L."""
         th = np.mod(theta, 2 * np.pi)
-        idx = np.clip(np.searchsorted(sectors, th, side='right') - 1, 0, S - 1)
-        x = idx + (th - sectors[idx]) / (sectors[idx + 1] - sectors[idx])
+        if angle_map is None:
+            idx = np.clip(np.searchsorted(sectors, th, side='right') - 1, 0, S - 1)
+            x = idx + (th - sectors[idx]) / (sectors[idx + 1] - sectors[idx])
+        else:
+            x = np.interp(th, angle_map[0], angle_map[1])
+            idx = np.clip(np.floor(x).astype(int), 0, S - 1)
         out = [np.zeros((len(x), 3)) for _ in range(3)]
         for i in range(S):
             sel = idx == i
@@ -1718,7 +1826,8 @@ def _concave_split(loop, ref):
 def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', merge=False,
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
                  aim_curved=False, corner_reach=False, cusp_smooth=False, close_gaps=False,
-                 fair_spaced=False, spoke_curv=False, fine=False, any_order=False, _depth=0):
+                 fair_spaced=False, spoke_curv=False, fine=False, any_order=False, rim_bend=False,
+                 spoke_bend=False, _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1761,6 +1870,10 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     (chain_with_gaps) instead of failing with "do not form a closed loop".
     any_order: the loop is found from the sides' positions (chain_shortest), so
     the pick order does not change the fill. Off for recipes made before it existed.
+    spoke_bend: the star's spokes bend at both ends as the hole does (_spoke_bends)
+    instead of leaving and arriving straight. Off for recipes made before it existed.
+    rim_bend: a Quad Cap whose outline has tight rounds gives them more of the
+    angle round its dome (_bend_angle_map). Off for recipes made before it existed.
     Returns [(net, orders)].
     """
     if continuity not in ('G0', 'G1', 'G2'):
@@ -1783,7 +1896,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
                                              curve_planes, fair_inside, split_concave, aim_curved,
                                              corner_reach, cusp_smooth, False, fair_spaced,
-                                             spoke_curv, fine, False, _depth + 1)]
+                                             spoke_curv, fine, False, rim_bend=rim_bend,
+                                             spoke_bend=spoke_bend, _depth=_depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop
@@ -1818,7 +1932,8 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         problem = _quad_cap_problem(loop)
         if problem:
             raise ValueError(problem)
-        parts = _quad_cap(loop, continuity, tension, lift=0.0 if flat else None)
+        parts = _quad_cap(loop, continuity, tension, lift=0.0 if flat else None,
+                          rim_bend=rim_bend)
         # compared with the tube next to the outline (v = 0): a narrow or skewed
         # outer patch's middle already turns across the tube's normal
         out = [(_orient(net, orders, ref) if flat else _orient(net, orders, side_ref, (0.5, 0.05)),
@@ -1847,11 +1962,11 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
         nets = _star_quads(loop, ref, continuity, tension, centre=centre, normal=normal,
                            aim_flat=inferred, fair=star_fair, aim_curved=aim_curved,
                            corner_reach=corner_reach, spoke_curv=spoke_curv,
-                           points=points)
+                           points=points, spoke_bend=spoke_bend)
     else:
         nets = _star_quads(loop, ref, continuity, tension, aim_flat=inferred,
                            fair=star_fair, aim_curved=aim_curved, corner_reach=corner_reach,
-                           spoke_curv=spoke_curv, points=points)
+                           spoke_curv=spoke_curv, points=points, spoke_bend=spoke_bend)
     return [(_orient(net, orders, ref), orders) for net, orders in nets]
 
 

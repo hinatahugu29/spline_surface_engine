@@ -107,7 +107,10 @@ def project_on_curve(P, k, pts, t, steps=8):
         num = (diff * c1).sum(axis=1)
         den = (c1 * c1).sum(axis=1) + (diff * c2).sum(axis=1)
         step = np.divide(num, den, out=np.zeros_like(num), where=den > 1e-12)
-        t = np.clip(t - step, 0.0, 1.0)
+        t_new = np.clip(t - step, 0.0, 1.0)
+        if np.array_equal(t_new, t):
+            break               # converged exactly: the remaining steps change nothing
+        t = t_new
     return t
 
 
