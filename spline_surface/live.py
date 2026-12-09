@@ -36,16 +36,37 @@ def _write_in_place(ob, net, orders):
     co = np.concatenate([local.transpose(1, 0, 2).reshape(-1, 3),
                          np.ones((nu * nv, 1))], axis=1)
     sp.points.foreach_set("co", co.ravel())
-    # a patch made before 0.95.8 still at the full resolution per point: drawn
-    # like a new one (left alone if its resolution was set some other way)
-    settings = getattr(bpy.context.scene, "spline_surface", None)
-    if settings is not None and sp.resolution_u == sp.resolution_v == settings.resolution:
-        ru, rv = preview_resolution(nu, settings.resolution), preview_resolution(nv, settings.resolution)
-        if (ru, rv) != (sp.resolution_u, sp.resolution_v):
-            sp.resolution_u, sp.resolution_v = ru, rv
+    lower_preview(sp, getattr(bpy.context.scene, "spline_surface", None))
     cu.update_tag()
     ADDON_WRITES.add(ob.name)
     return True
+
+
+def lower_preview(sp, settings):
+    """A patch made before 0.95.8 still at the full resolution per point: draw it
+    like a new one (left alone if its resolution was set some other way).
+    Returns True if it changed. The resolution is not part of the fingerprint,
+    so the patch does not look edited by hand."""
+    if settings is None or not (sp.resolution_u == sp.resolution_v == settings.resolution):
+        return False
+    ru = preview_resolution(sp.point_count_u, settings.resolution)
+    rv = preview_resolution(sp.point_count_v, settings.resolution)
+    if (ru, rv) == (sp.resolution_u, sp.resolution_v):
+        return False
+    sp.resolution_u, sp.resolution_v = ru, rv
+    return True
+
+
+def lower_previews(scene):
+    """lower_preview on every patch the add-on made; the number changed."""
+    settings = getattr(scene, "spline_surface", None)
+    count = 0
+    for ob in scene.objects:
+        if ob.type == 'SURFACE' and META_KEY in ob and len(ob.data.splines) == 1:
+            if ob.data.library is None and lower_preview(ob.data.splines[0], settings):
+                ob.data.update_tag()
+                count += 1
+    return count
 
 
 HAND_EDITED = "edited by hand"
@@ -598,6 +619,14 @@ def _on_load(*_):
     FAILED.clear()
     _deferred.clear()
     _prime()
+    # patches from before 0.95.8 drew up to 64 points per control point; a file
+    # opened is drawn like a new one (body sample 419k -> 193k vertices, hood 583k
+    # -> 130k). Not marked as changed: saving keeps it, else it is redone next time
+    try:
+        for scene in bpy.data.scenes:
+            lower_previews(scene)
+    except Exception:
+        traceback.print_exc()
     # overlays that are on (Seam Colors, Panel Gap, ...) redraw for the new file
     from . import ctrlpoints, curvature, followmap, netcheck, panelgap, seams
     for module in (ctrlpoints, curvature, followmap, netcheck, panelgap, seams):

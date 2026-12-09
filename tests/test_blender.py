@@ -1329,6 +1329,20 @@ def fill_pipe_cross_gaps():
     assert (sp.resolution_u, sp.resolution_v) == (preview_resolution(sp.point_count_u, full),
                                                   preview_resolution(sp.point_count_v, full))
     assert sp.resolution_u * sp.point_count_u <= full * 6 + sp.point_count_u, (sp.resolution_u, full)
+    # a fill saved before 0.95.8 (full resolution both ways) is lowered when the
+    # file is opened, and still follows: the resolution is not in its fingerprint
+    from spline_surface import live as live_mod
+    from spline_surface.recipe import META_KEY as _MK, hand_edited
+    ob = fills[True][0]
+    sp.resolution_u = sp.resolution_v = full
+    other = fills[True][1].data.splines[0]      # set some other way: left alone
+    other.resolution_u, other.resolution_v = full, full - 1
+    assert live_mod.lower_previews(bpy.context.scene) >= 1
+    assert (sp.resolution_u, sp.resolution_v) == (preview_resolution(sp.point_count_u, full),
+                                                  preview_resolution(sp.point_count_v, full))
+    assert (other.resolution_u, other.resolution_v) == (full, full - 1)
+    assert live_mod.lower_previews(bpy.context.scene) == 0
+    assert not hand_edited(ob, json.loads(ob[_MK]))
     old = dict(meta)
     old.pop("fine")
     assert compute_from_meta(old, bpy.context)[0].shape[:2] == (13, 13)
