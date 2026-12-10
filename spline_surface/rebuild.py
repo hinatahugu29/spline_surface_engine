@@ -276,7 +276,8 @@ def compute_blend(sources, meta, settings):
             vias = [via_points(bpy.data.objects[n], dg) for n in meta["vias"]]
             return blend_insert_net(Pa, oa, meta["edges"][0], Pb, ob, meta["edges"][1], vias,
                                     meta["via_at"], meta["continuity"], meta.get("tension", 1.0),
-                                    meta.get("flip", False))
+                                    meta.get("flip", False),
+                                    'arc' if meta.get("reach") == 'arc' else 'corners')
         vias = [read_polyline(bpy.data.objects[n], dg, 96) for n in meta["vias"]]
         return blend_via_net(Pa, oa, meta["edges"][0], Pb, ob, meta["edges"][1], vias,
                              meta["continuity"], meta.get("tension", 1.0), meta.get("flip", False))

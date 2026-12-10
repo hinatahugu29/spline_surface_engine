@@ -13,6 +13,81 @@ from .nurbs import basis_matrix, fit_polyline as _fit_polyline
 DEGREE = 5
 
 
+def arc_handles(Ea, Da, Eb, Db):
+    """Per row, the handle length of a cubic from Ea[i] leaving along Da[i]
+    (unit) to Eb[i] arriving against Db[i] (unit, pointing back into the curve)
+    that makes a circular arc where the turn is planar: chord / 3 for no turn,
+    up to 2/3 of it for a U-turn (as fill.gap_side)."""
+    chord = np.linalg.norm(Eb - Ea, axis=1)
+    turn = np.arccos(np.clip((Da * -Db).sum(axis=1), -1.0, 1.0))
+    half = np.maximum(np.sin(0.5 * turn), 1e-9)
+    arc = 4.0 / 3.0 * np.tan(0.25 * turn) * chord / (2.0 * half)
+    return np.where(turn < 1e-3, chord / 3.0, arc)
+
+
+ARC_PLANE_WEIGHT = 1e8   # _normal_fit: how much more keeping in the tangent plane counts
+
+
+def _normal_fit(E, T, R, k, target=None):
+    """Control rows R (one per edge control point, wanted as they are) moved as
+    little as possible so that along the whole edge the curve they make has the
+    normal component `target(s, N)` (none: lies in the tangent plane spanned by
+    the edge and T). The first and last stay put, so two bridges sharing a
+    corner keep sharing their side curve."""
+    n = len(E)
+    if n <= 4:
+        return R
+    s = np.linspace(0.0, 1.0, 8 * n)
+    Bm, Bd = basis_matrix(n, k, s), basis_matrix(n, k, s, 1)
+    N = np.cross(Bd @ E, Bm @ T)
+    N /= np.maximum(np.linalg.norm(N, axis=1), 1e-30)[:, None]
+    b = np.zeros(len(s)) if target is None else target(Bm, Bd, N)
+    C = (Bm[:, :, None] * N[:, None, :]).reshape(len(s), 3 * n)    # N(s) . D(s)
+    free = np.ones(3 * n, bool)
+    free[:6] = free[-6:] = False         # two rows at each end (see _arc_rows)
+    x0 = R.reshape(-1)
+    Cf = C[:, free]
+    lhs = np.eye(free.sum()) + ARC_PLANE_WEIGHT * Cf.T @ Cf
+    rhs = x0[free] + ARC_PLANE_WEIGHT * Cf.T @ (b - C[:, ~free] @ x0[~free])
+    x = x0.copy()
+    x[free] = np.linalg.solve(lhs, rhs)
+    return x.reshape(n, 3)
+
+
+def _arc_rows(E, T, A, h, k, continuity):
+    """First (and for G2 second) cross-derivative rows of an 'arc' bridge side:
+    T scaled by h per row, kept G1 (in the tangent plane); A by h^2 per row,
+    kept G2 (the normal part of the second derivative the patch's own
+    curvature asks for, along the whole edge).
+
+    The reach is the same for the last two rows at each end: the rows next to
+    a side then run alongside it, so a bridge meets the one beside it (the
+    other half of a pipe) without a crease (0.25 deg when they differed)."""
+    h = np.array(h, float)
+    if len(h) <= 4:
+        h[:] = h.mean()                  # too few rows to vary it and stay exact
+    else:
+        h[1], h[-2] = h[0], h[-1]
+    D1 = _normal_fit(E, T, h[:, None] * T, k)
+    if continuity != 'G2':
+        return D1, None
+
+    def second(Bm, Bd, N):
+        # D1 = alpha T + beta E' along the edge; G2 asks N.D2 = alpha^2 N.A
+        # + 2 alpha beta N.dT/ds + beta^2 N.E''
+        d1, t, e1 = Bm @ D1, Bm @ T, Bd @ E
+        M = np.stack([t, e1], axis=2)                       # (m, 3, 2)
+        coef = np.array([np.linalg.lstsq(M[j], d1[j], rcond=None)[0] for j in range(len(d1))])
+        al, be = coef[:, 0], coef[:, 1]
+        Bdd = basis_matrix(len(E), k, np.linspace(0.0, 1.0, len(d1)), 2)
+        nA = (N * (Bm @ A)).sum(1)
+        ndT = (N * (Bd @ T)).sum(1)
+        nE2 = (N * (Bdd @ E)).sum(1)
+        return al * al * nA + 2 * al * be * ndT + be * be * nE2
+    D2 = _normal_fit(E, T, (h * h)[:, None] * A, k, second)
+    return D1, D2
+
+
 def blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
               continuity='G2', tension=1.0, flip=False, reach='mean'):
     """Net of the patch bridging edge_a of Pa and edge_b of Pb.
@@ -22,7 +97,13 @@ def blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
     length per side, so the Taylor rows stay exact): 'mean' from the whole
     edges' width and tangents; 'corners' from the two ends only, so bridges
     between neighbouring pieces of two rings (the two halves of two tube ends)
-    build the same curve along the edge they share. Returns (net, orders).
+    build the same curve along the edge they share; 'arc' (v0.95.18) one per
+    row across, each as long as a circular arc between that row's two ends
+    needs (arc_handles), so a bend is round all across: with one length for
+    every row the outside of a bend (the longer way round) came out nearly
+    straight, bent sharply at both ends (test-20). The same for no turn as
+    'mean', and two half bridges still share their side curve (it depends on
+    the corner's points and directions only). Returns (net, orders).
     """
     if continuity not in ('G0', 'G1', 'G2'):
         raise ValueError("continuity must be G0, G1 or G2")
@@ -60,14 +141,34 @@ def blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
                          0.5 * ha, 2.0 * ha)
             hb = np.clip(tension * w / max(np.linalg.norm(Tb[ends], axis=1).mean(), 1e-12),
                          0.5 * hb, 2.0 * hb)
-        rows[1] = Ea + ha * Ta / d
-        rows[d - 1] = Eb + hb * Tb / d
-        if continuity == 'G2':
-            rows[2] = 2 * rows[1] - Ea + ha * ha * Aa / (d * (d - 1))
-            rows[d - 2] = 2 * rows[d - 1] - Eb + hb * hb * Ab / (d * (d - 1))
+        if reach == 'arc':
+            la = np.maximum(np.linalg.norm(Ta, axis=1), 1e-12)
+            lb = np.maximum(np.linalg.norm(Tb, axis=1), 1e-12)
+            h = tension * arc_handles(Ea, Ta / la[:, None], Eb, Tb / lb[:, None])
+            ha, hb = (3.0 * h / la)[:, None], (3.0 * h / lb)[:, None]   # cubic -> derivative
+            # (one scale per row is not one scale along the edge: kept G1/G2 by
+            # _arc_rows, or a dome bridged to an arc patch was 0.18 deg off G1)
+            D1a, D2a = _arc_rows(Ea, Ta, Aa, ha[:, 0], k, continuity)
+            D1b, D2b = _arc_rows(Eb, Tb, Ab, hb[:, 0], k, continuity)
+            rows[1], rows[d - 1] = Ea + D1a / d, Eb + D1b / d
+            if continuity == 'G2':
+                rows[2] = 2 * rows[1] - Ea + D2a / (d * (d - 1))
+                rows[d - 2] = 2 * rows[d - 1] - Eb + D2b / (d * (d - 1))
+            else:
+                # the cubic arc raised to degree d (its inner points too: a
+                # straight middle is what flattened a bend's outside)
+                c1, c2 = Ea + D1a / 3.0, Eb + D1b / 3.0
+                rows[2] = (Ea + 6.0 * c1 + 3.0 * c2) / 10.0
+                rows[d - 2] = (3.0 * c1 + 6.0 * c2 + Eb) / 10.0
         else:
-            rows[2] = rows[1] + (rows[d - 1] - rows[1]) / 3.0
-            rows[d - 2] = rows[1] + 2.0 * (rows[d - 1] - rows[1]) / 3.0
+            rows[1] = Ea + ha * Ta / d
+            rows[d - 1] = Eb + hb * Tb / d
+            if continuity == 'G2':
+                rows[2] = 2 * rows[1] - Ea + ha * ha * Aa / (d * (d - 1))
+                rows[d - 2] = 2 * rows[d - 1] - Eb + hb * hb * Ab / (d * (d - 1))
+            else:
+                rows[2] = rows[1] + (rows[d - 1] - rows[1]) / 3.0
+                rows[d - 2] = rows[1] + 2.0 * (rows[d - 1] - rows[1]) / 3.0
     net = np.stack(rows, axis=1)
     # At edge A the bridge's normal is cross(along, +T_a); see corner_net.
     if sign_a < 0:
@@ -253,10 +354,11 @@ def _min_bend_offsets(nv, kv, params, residuals, continuity):
 
 
 def blend_insert_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b, vias, params,
-                     continuity='G2', tension=1.0, flip=False):
+                     continuity='G2', tension=1.0, flip=False, reach='corners'):
     """A bridge with via curves inserted on it (Insert Via Curve, v0.94).
 
-    The plain bridge (blend_net, reach 'corners') is written in a structure
+    The plain bridge (blend_net with the bridge's own reach: 'corners', or
+    'arc' for bridges made since 0.95.18) is written in a structure
     with one more span across per via (exact: it is one polynomial), then
     offset by the least-bending rows that keep the end conditions and carry
     it through each via at its own parameter `params` (v of the bridge as
@@ -267,7 +369,7 @@ def blend_insert_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b, vias, params,
     along its edges. Returns (net, orders, max via fit error).
     """
     base, (k, kd) = blend_net(Pa, orders_a, edge_a, Pb, orders_b, edge_b,
-                              continuity, tension, flip, reach='corners')
+                              continuity, tension, flip, reach=reach)
     order = np.argsort(params)
     params = np.asarray(params, float)[order]
     vias = [vias[i] for i in order]

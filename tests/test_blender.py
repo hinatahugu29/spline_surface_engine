@@ -1447,6 +1447,91 @@ def fill_tube_branch():
             bpy.data.objects.remove(o)
 
 
+def bridge_round_bends():
+    """Bridge Edges between two pipe ends at a bend (v0.95.18, test-20): each
+    row across reaches as far as a circular arc needs, so the outside of the
+    bend is round. With one reach for all rows it came out nearly straight,
+    bent sharply next to both pipes, and a U-turn collapsed flat; Fill Hole
+    across the same ends was rounder. Still G2 to both pipes, and the two
+    halves' bridges share their side curves."""
+    from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
+    from spline_surface.core.bezier import bernstein
+    from spline_surface.core.nurbs import eval_points
+    from spline_surface.matching import measure_seams
+    from spline_surface.recipe import META_KEY, raw_meta, store_meta
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    base = np.array([0.0, 3400.0, 0.0])
+
+    def tube(name, start, axis):
+        axis = np.asarray(axis, float)
+        side = np.cross(axis, [0.0, 0.0, 1.0])
+        obs = []
+        for h in (0, 1):
+            a = (t + h) * np.pi
+            ring = np.cos(a)[:, None] * side + np.sin(a)[:, None] * np.array([0.0, 0.0, 1.0])
+            pts = base + np.asarray(start)[None, None] + ring[:, None] \
+                + (3.0 * t)[None, :, None] * axis[None, None]
+            net = np.stack([pinv @ pts[..., c] @ pinv.T for c in range(3)], -1)
+            for row in (0, -1):
+                net[row] = np.stack([pinv @ pts[row, :, c] for c in range(3)], -1)
+            cu = build_surface_data(name + str(h), net, 12, (6, 6), origin='centre')
+            ob = new_patch_object(cu.name, cu)
+            bpy.context.collection.objects.link(ob)
+            store_meta(ob, raw_meta(net, (6, 6)))
+            obs.append(ob)
+        return obs
+    settings = bpy.context.scene.spline_surface
+    for label, b_start, b_axis, limit in (("90 deg", (3.0, 3.0, 0.0), (1, 0, 0), 1.6),
+                                          ("U-turn", (4.0, 0.0, 0.0), (0, -1, 0), 1.6)):
+        A = tube("RB", (0.0, 0.0, 0.0), (0, -1, 0))          # V0 at y = 0, the pipe runs to -y
+        B = tube("RC", b_start, b_axis)
+        bridges = []
+        for h in (0, 1):
+            other = min(B, key=lambda o: np.linalg.norm(world_net(o)[0][:, 0].mean(0)
+                                                        - world_net(A[h])[0][:, 0].mean(0)))
+            assert bpy.ops.spline_surface.bridge_edges(
+                source_a=A[h].name, edge_a='V0', source_b=other.name, edge_b='V0',
+                continuity='G2') == {'FINISHED'}
+            bridges.append(bpy.context.active_object)
+            assert json.loads(bridges[-1][META_KEY])["reach"] == 'arc'
+        nets = {o.name: world_net(o) for o in A + B + bridges}
+        names = {b.name for b in bridges}
+        rows = [r_ for r_ in measure_seams(nets, settings) if r_["a"] in names or r_["b"] in names]
+        # to the pipes G2; between the two halves' bridges only the gap counts
+        # (the test pipes' own halves meet 0.2 deg off, so do their bridges)
+        pipe = [r_ for r_ in rows if not (r_["a"] in names and r_["b"] in names)]
+        worst = max(min(r_["angle"], 180 - r_["angle"]) for r_ in pipe)
+        gap = max(r_["gap"] for r_ in rows)
+        # the bend's rails (the bridges' sides in the floor, z = 0): G2 to the
+        # straight pipes, so their curvature rises from 0 and falls back, and it
+        # peaks inside, at most 1.6 times the circle's through their
+        # ends (a U-turn: two humps, at a quarter and three quarters). The old
+        # reach left the outside flat in the middle (peaks next to
+        # the pipes) and the inside pinched (2.5 times the circle)
+        peaks = []
+        for b in bridges:
+            P, o = world_net(b)
+            g = np.linspace(0.0, 1.0, 201)
+            for u in (0.0, 1.0):
+                pts = eval_points(P, o, 0 * g + u, g)
+                if np.abs(pts[:, 2]).max() > 1e-3:
+                    continue
+                d1, d2 = (eval_points(P, o, 0 * g + u, g, 0, 1),
+                          eval_points(P, o, 0 * g + u, g, 0, 2))
+                kappa = np.linalg.norm(np.cross(d1, d2), axis=1) / np.linalg.norm(d1, axis=1) ** 3
+                t0, t1 = d1[0] / np.linalg.norm(d1[0]), d1[-1] / np.linalg.norm(d1[-1])
+                turn = np.arccos(np.clip(t0 @ t1, -1, 1))
+                radius = np.linalg.norm(pts[-1] - pts[0]) / (2 * np.sin(turn / 2))
+                peaks.append((round(float(kappa.max() * radius), 2), round(float(g[kappa.argmax()]), 2)))
+        print("bridge %s: pipe seams worst %.3f deg, gap %.1e, rails' peak curvature "
+              "(x circle, where) %s" % (label, worst, gap, peaks))
+        assert worst < 0.1 and gap < 1e-4, (worst, gap)
+        assert len(peaks) == 4 and all(k < limit and 0.2 < at < 0.8 for k, at in peaks), peaks
+        for o in A + B + bridges:
+            bpy.data.objects.remove(o)
+
+
 def fill_concave_l():
     """An L-shaped hole (a concave corner) cut out of a cylinder, one strip patch
     on each side (v0.94.7; the bench's cylinder_l_shape). Filled around one
@@ -3844,6 +3929,7 @@ def run():
     fill_pipe_cross()
     fill_pipe_cross_gaps()
     fill_tube_branch()
+    bridge_round_bends()
     fill_concave_l()
     fill_dome_pentagon()
     curve_shaping_ops()

@@ -347,6 +347,10 @@ class SS_OT_bridge_edges(_EdgePairPicker, bpy.types.Operator):
         # v0.92.2: reach from the edges' ends, so two bridges between the halves of
         # two tube ends share their side curves (older bridges keep 'mean')
         meta["reach"] = 'corners'
+        # v0.95.18: each row as long as a circular arc needs, so bends are round
+        # across (older bridges keep their reach)
+        if not (self._via_names() and self.edge_b != 'CURVE'):
+            meta["reach"] = 'arc'
         if self._via_names() and self.edge_b != 'CURVE':
             meta["vias"] = self._via_names()
         return meta
