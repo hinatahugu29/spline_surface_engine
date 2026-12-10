@@ -129,7 +129,7 @@ _FILLS_KEEP = 16
 _FILL_KEYS = ("sources", "edges", "continuity", "tension", "layout", "merge", "quad_cap",
               "curve_planes", "fair_inside", "split_concave", "aim_curved", "corner_reach",
               "cusp_smooth", "close_gaps", "fair_spaced", "spoke_curv", "fine", "any_order",
-              "rim_bend", "spoke_bend", "tubes", "half")
+              "rim_bend", "spoke_bend", "tubes", "half", "steep_ends")
 
 
 def compute_fill(meta, settings):
@@ -214,6 +214,7 @@ def _fill_parts(meta, settings, sides, size):
                         any_order=meta.get("any_order", False),
                         rim_bend=meta.get("rim_bend", False),
                         spoke_bend=meta.get("spoke_bend", False),
+                        steep_ends=meta.get("steep_ends", False),
                         tol=settings.gap_tolerance * 0.1 * size + 1e-6,
                         layout=meta.get("layout", 'AUTO'))
 

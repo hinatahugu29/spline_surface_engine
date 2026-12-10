@@ -1447,6 +1447,73 @@ def fill_tube_branch():
             bpy.data.objects.remove(o)
 
 
+def fill_tube_slanted_arm():
+    """Fill Hole on a Y whose arms both lie to one side of the other arm's
+    end, one arm's end cut slanting past the crotch (test-21, v0.95.19).
+    It was refused ("two tubes lie the same way"); its front half picked by
+    hand folded 90 deg, the tube end cut off by a concave split measured at
+    a corner where the half ring runs out of the plane; and the crotch curve
+    left that arm back over its own tube, the two halves 0.06 apart."""
+    from spline_surface.bridge.write_surface import build_surface_data, new_patch_object
+    from spline_surface.core.bezier import bernstein
+    from spline_surface.matching import measure_seams
+    from spline_surface.recipe import raw_meta, store_meta
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+    base = np.array([0.0, 3800.0, 0.0])
+
+    def tube(name, centre, u, axis):
+        obs = []
+        for h in (0, 1):
+            a = (t + h) * np.pi
+            ring = np.asarray(centre) + np.cos(a)[:, None] * np.asarray(u) \
+                + np.sin(a)[:, None] * np.array([0.0, 1.0, 0.0])
+            pts = base + ring[:, None] - (3.0 * t)[None, :, None] * np.asarray(axis)[None, None]
+            net = np.stack([pinv @ pts[..., c] @ pinv.T for c in range(3)], -1)
+            for row in (0, -1):
+                net[row] = np.stack([pinv @ pts[row, :, c] for c in range(3)], -1)
+            cu = build_surface_data(name + str(h), net, 12, (6, 6), origin='centre')
+            ob = new_patch_object(cu.name, cu)
+            bpy.context.collection.objects.link(ob)
+            store_meta(ob, raw_meta(net, (6, 6)))
+            obs.append(ob)
+        return obs
+    tubes = [tube("SlA", (0, 0, -3.35), (1, 0, 0), (0, 0, -1.0)),
+             tube("SlB", (-9.31, 0, -7.86), (-1.34, 0, -0.6), (0.41, 0, -0.91)),
+             tube("SlC", (-5.67, 0, -12.19), (1, 0, 0), (0, 0, 1.0))]
+    picks = ";".join("%s:V0" % o.name for pair in tubes for o in pair)
+    before = set(bpy.data.objects.keys())
+    assert bpy.ops.spline_surface.fill_hole(picks=picks, continuity='G2') == {'FINISHED'}
+    made = [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]
+    names = {o.name for o in made}
+    nets = {o.name: world_net(o) for pair in tubes for o in pair}
+    nets.update({o.name: world_net(o) for o in made})
+    rows = [r for r in measure_seams(nets, bpy.context.scene.spline_surface)
+            if r["a"] in names or r["b"] in names]
+    worst = max(min(r["angle"], 180 - r["angle"]) for r in rows)
+    print("tube fill, slanted arm: %d patches, %d seams, worst %.2f deg, open %d"
+          % (len(made), len(rows), worst, sum(r["grade"] == 'open' for r in rows)))
+    assert all(r["grade"] != 'open' for r in rows), [r for r in rows if r["grade"] == 'open']
+    assert worst < 2.0, worst
+    # the front half alone, picked by hand: no fold either
+    for o in made:
+        bpy.data.objects.remove(o)
+    before = set(bpy.data.objects.keys())
+    assert bpy.ops.spline_surface.fill_hole(
+        picks=";".join("%s:V0" % pair[0].name for pair in tubes), continuity='G2') == {'FINISHED'}
+    made = [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before]
+    names = {o.name for o in made}
+    nets = {o.name: world_net(o) for pair in tubes for o in pair}
+    nets.update({o.name: world_net(o) for o in made})
+    worst = max(min(r["angle"], 180 - r["angle"])
+                for r in measure_seams(nets, bpy.context.scene.spline_surface)
+                if r["a"] in names or r["b"] in names)
+    print("half of it picked by hand: %d patches, worst %.2f deg" % (len(made), worst))
+    assert worst < 2.0, worst
+    for o in made + [o for pair in tubes for o in pair]:
+        bpy.data.objects.remove(o)
+
+
 def bridge_round_bends():
     """Bridge Edges between two pipe ends at a bend (v0.95.18, test-20): each
     row across reaches as far as a circular arc needs, so the outside of the
@@ -3929,6 +3996,7 @@ def run():
     fill_pipe_cross()
     fill_pipe_cross_gaps()
     fill_tube_branch()
+    fill_tube_slanted_arm()
     bridge_round_bends()
     fill_concave_l()
     fill_dome_pentagon()

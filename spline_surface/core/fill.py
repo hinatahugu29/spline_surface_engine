@@ -103,14 +103,19 @@ def order_loop(sides, tol):
     return loop
 
 
+GAP_CAP = 1.0 / 3.0   # gap_out: a gap curve's handles at most this times its chord
 GAP_ALONG = 0.2   # a gap curve leaves along the patch's next edge if that heads this much to the other end
 
 
-def _gap_end(side, at_end, chord):
+def _gap_end(side, at_end, chord, out=False):
     """Which way a gap curve leaves a side's end: along the patch's edge that
     meets the side there (a pipe half's seam line, shared with the other half,
     so both halves' fills find the same curve), or else along the chord laid
-    into the patch's tangent plane there; along the chord for a curve side."""
+    into the patch's tangent plane there; along the chord for a curve side.
+    out (v0.95.19): never back into the patch -- where the chord laid in the
+    tangent plane heads back over it (an arm's tube end cut slanting, past the
+    crotch: test-21), along the next edge after all. Back over the tube the
+    fill folded onto it, and the two halves of a tube found curves 0.06 apart."""
     (E, T, _), k = side[0][:3], side[1]
     t = 1.0 if at_end else 0.0
     c = chord / max(np.linalg.norm(chord), 1e-12)
@@ -127,14 +132,17 @@ def _gap_end(side, at_end, chord):
         return c
     normal /= nn
     d = c - np.dot(c, normal) * normal
+    if out and ln > 1e-12 and np.dot(d, nxt) < 0.0:
+        return nxt / ln
     return d / max(np.linalg.norm(d), 1e-12)
 
 
-def gap_side(p0, d0, p1, d1):
+def gap_side(p0, d0, p1, d1, cap=None):
     """A curve side (position only) from p0 leaving along d0 to p1 arriving along
     d1: a cubic whose handles make a circular arc where the turn is planar and
     the two ends are alike, raised to the fill's order. The same for both ways
-    round, so two fills sharing a gap get the same curve."""
+    round, so two fills sharing a gap get the same curve. cap: the handles at
+    most this times the chord (a hairpin's arc swings far past both ends)."""
     p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
     chord = np.linalg.norm(p1 - p0)
     turn = math.acos(max(-1.0, min(1.0, float(np.dot(d0, d1)))))
@@ -143,6 +151,8 @@ def gap_side(p0, d0, p1, d1):
     else:
         radius = chord / (2.0 * math.sin(0.5 * turn))
         h = 4.0 / 3.0 * math.tan(0.25 * turn) * radius
+    if cap is not None:
+        h = min(h, cap * chord)
     cubic = np.array([p0, p0 + h * d0, p1 - h * d1, p1])
     return [elevate_curve(cubic, 5), None, None], 6, 0.0
 
@@ -197,7 +207,7 @@ def _side_key(side, tol):
     return tuple(int(round(float(c) / max(tol, 1e-9))) for c in mid)
 
 
-def chain_shortest(sides, tol, close_gaps=True):
+def chain_shortest(sides, tol, close_gaps=True, gap_out=False):
     """order_loop / chain_with_gaps whatever order the sides come in (v0.95.7).
 
     Those walked from the first picked side to the nearest end each time, so with
@@ -260,7 +270,8 @@ def chain_shortest(sides, tol, close_gaps=True):
     def bridge(a, b):
         pa, pb = a[0][0][-1], b[0][0][0]
         chord = pb - pa
-        return gap_side(pa, _gap_end(a, True, chord), pb, -_gap_end(b, False, -chord))
+        return gap_side(pa, _gap_end(a, True, chord, gap_out), pb,
+                        -_gap_end(b, False, -chord, gap_out), GAP_CAP if gap_out else None)
     loop, gaps = [], 0
     for k, side in enumerate(chain):
         nxt = chain[(k + 1) % len(chain)]
@@ -1712,6 +1723,7 @@ def _loop_ref(loop):
 
 CONCAVE_TURN = 30.0   # deg: a corner turning back by more than this is concave
 CONCAVE_SNAP = 0.12   # a cut landing this close (of the side's parameter) to a corner goes to it
+STEEP_SIN = 0.5       # steep_ends: a side leaving the hole's plane steeper than 30 deg off its normal
 
 
 def _point_normal(side, t):
@@ -1723,7 +1735,7 @@ def _point_normal(side, t):
     return v / n if n > 1e-12 else None
 
 
-def _concave_split(loop, ref):
+def _concave_split(loop, ref, steep_ends=False):
     """Two smaller loops, cut from the hole's most concave corner, or None.
 
     Filled around one centre, a hole with a concave corner (an L) folds: the
@@ -1751,6 +1763,15 @@ def _concave_split(loop, ref):
     for j in range(N):
         a, b = ends[j - 1][1], ends[j][0]
         turns.append(np.degrees(np.arctan2(np.dot(np.cross(a, b), n), np.dot(a, b))))
+    if steep_ends:
+        # (v0.95.19) a side whose end runs out of the hole's plane (a tube's
+        # half ring: its ends are square to the plane through the tubes) has
+        # no turn there to speak of: measured anyway it came out 175 deg, and
+        # the cut sliced the tube end off (test-21: creases of 90 deg)
+        def steep(v):
+            return np.linalg.norm(v - np.dot(v, n) * n) < STEEP_SIN * max(np.linalg.norm(v), 1e-12)
+        turns = [0.0 if steep(ends[j - 1][1]) or steep(ends[j][0]) else t
+                 for j, t in enumerate(turns)]
     way = 1.0 if sum(turns) >= 0 else -1.0
     j = int(np.argmin([way * t for t in turns]))
     if way * turns[j] > -CONCAVE_TURN:
@@ -1827,7 +1848,7 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
                  quad=False, curve_planes=False, fair_inside=False, split_concave=False,
                  aim_curved=False, corner_reach=False, cusp_smooth=False, close_gaps=False,
                  fair_spaced=False, spoke_curv=False, fine=False, any_order=False, rim_bend=False,
-                 spoke_bend=False, _depth=0):
+                 spoke_bend=False, steep_ends=False, _depth=0):
     """Nets filling the hole bounded by `sides` (from side_from_patch/curve).
 
     layout: 'GRID' = one patch for four sides, else one quad per corner around
@@ -1872,6 +1893,10 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     the pick order does not change the fill. Off for recipes made before it existed.
     spoke_bend: the star's spokes bend at both ends as the hole does (_spoke_bends)
     instead of leaving and arriving straight. Off for recipes made before it existed.
+    steep_ends: split_concave does not count a corner where a side runs out
+    of the hole's plane (a tube's half ring) as concave, and gap curves never
+    leave a patch back over it (_gap_end's out). Off for recipes made before
+    it existed.
     rim_bend: a Quad Cap whose outline has tight rounds gives them more of the
     angle round its dome (_bend_angle_map). Off for recipes made before it existed.
     Returns [(net, orders)].
@@ -1884,20 +1909,21 @@ def fill_patches(sides, continuity='G2', tension=1.0, tol=1e-3, layout='AUTO', m
     if patch_first[0][0][1] is None:
         raise ValueError("pick at least one patch edge (only curves: use Coons)")
     if any_order and _depth == 0:
-        loop, _ = chain_shortest(patch_first, tol, close_gaps)
+        loop, _ = chain_shortest(patch_first, tol, close_gaps, steep_ends)
     elif close_gaps and _depth == 0:
         loop, _ = chain_with_gaps(patch_first, tol)
     else:
         loop = order_loop(patch_first, tol)
     if split_concave and layout in ('AUTO', 'GRID') and _depth < 4:
-        halves = _concave_split(loop, _loop_ref(loop))
+        halves = _concave_split(loop, _loop_ref(loop), steep_ends)
         if halves is not None:
             return [part for half in halves
                     for part in fill_patches(half, continuity, tension, tol, layout, merge, quad,
                                              curve_planes, fair_inside, split_concave, aim_curved,
                                              corner_reach, cusp_smooth, False, fair_spaced,
                                              spoke_curv, fine, False, rim_bend=rim_bend,
-                                             spoke_bend=spoke_bend, _depth=_depth + 1)]
+                                             spoke_bend=spoke_bend, steep_ends=steep_ends,
+                                             _depth=_depth + 1)]
     inferred = ()
     if curve_planes and continuity != 'G0':
         before = loop

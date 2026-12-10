@@ -119,6 +119,16 @@ def _arc(ring, a, b):
     return pieces[0] if len(pieces) == 1 else _join_many(pieces)
 
 
+def _unit(v):
+    return v / max(np.linalg.norm(v), 1e-12)
+
+
+def _apart(frame, a, b):
+    """The angle (deg) round the ring between cuts a and b."""
+    u = [frame[2][frame[3].index(c)] - frame[0] for c in (a, b)]
+    return np.degrees(np.arccos(np.clip(np.dot(_unit(u[0]), _unit(u[1])), -1.0, 1.0)))
+
+
 def tube_halves(sides, tol):
     """(front sides, back sides): the rings the sides make, each cut in two
     towards its neighbours (see the module doc). Raises ValueError when the
@@ -143,10 +153,20 @@ def tube_halves(sides, tol):
         prev_c = centres[order[pos - 1]]
         next_c = centres[order[(pos + 1) % len(order)]]
         a, b = _cut(ring, frame, prev_c), _cut(ring, frame, next_c)
-        u = [frame[2][frame[3].index(c)] - frame[0] for c in (a, b)]
-        cos = np.dot(u[0], u[1]) / max(np.linalg.norm(u[0]) * np.linalg.norm(u[1]), 1e-12)
-        if np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))) < MIN_CUT_ANGLE:
-            raise ValueError("two tubes lie the same way from a third: fill them in two steps")
+        if _apart(frame, a, b) < MIN_CUT_ANGLE:
+            # both neighbours lie the same way (an arm of a Y whose other arm
+            # and stem are both off to one side, test-21): cut where the ring
+            # meets the loop's plane instead; the neighbour lying more that way
+            # gets that cut, the other the opposite one (the outside of the Y)
+            d = np.cross(N, frame[1])
+            if np.linalg.norm(d) < 0.3:
+                raise ValueError("two tubes lie the same way from a third: fill them in two steps")
+            lean_p = np.dot(_unit(prev_c - frame[0]), d)
+            lean_n = np.dot(_unit(next_c - frame[0]), d)
+            c = frame[0] + (d if lean_p > lean_n else -d)
+            a, b = _cut(ring, frame, c), _cut(ring, frame, 2 * frame[0] - c)
+            if _apart(frame, a, b) < MIN_CUT_ANGLE:
+                raise ValueError("two tubes lie the same way from a third: fill them in two steps")
         arcs = [_arc(ring, a, b), _arc(ring, b, a)]
         mids = [_side_samples(arc, np.array([0.5]))[0][0] for arc in arcs]
         lean = [np.dot(m - frame[0], N) for m in mids]
