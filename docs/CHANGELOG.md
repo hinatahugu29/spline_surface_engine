@@ -4,6 +4,7 @@
 
 | バージョン | 日付 | 内容 |
 |---|---|---|
+| 0.95.20 | 2026-12-12 | - Fill Hole（中心で分ける穴埋め）：中の面どうしの継ぎ目で曲率もそろえる。継ぎ目の両側の行は、継ぎ目に斜めに出る向きでも同じ曲がり方（第二基本形式）になるようにした（前は向きによらず同じ曲率を入れていたので、継ぎ目の曲がりとねじれの分だけ食い違った）。ベンチの curv_in：不等径の十字 2.01→0.06、鞍形の6角形 1.86→0.25、T字 0.96→0.17、60°の Y 0.84→0.06。ridge（band）とさざ波（ripple）も下がる。前に作った穴埋めは形が変わらない |
 | 0.95.19 | 2026-12-10 | - Fill Hole（枝分かれする筒）：両腕が同じ側にある Y（腕の筒の端が斜めに切られ、股より下まで来ているもの、test-21）も埋める。前は「two tubes lie the same way」で断っていた。その半分を手で選んだときも、凹んだ角を測り違えて筒の端を切り落とし 90° 折れていたのを直し、股の線が筒の上へ戻らないようにした（表と裏の 0.06 のずれも解消）。前に作った穴埋めは形が変わらない |
 | 0.95.18 | 2026-12-10 | - Bridge Edges: 新しく作る橋は、行ごとに円弧が必要とするだけ伸びる。曲がりの外側も丸くなり（以前は中ほどが平らで筒のそばで急に曲がった）、U ターンもつぶれない。両端は今までどおり G1／G2、半分ずつの橋は横の辺を共有。前に作った橋（中継カーブを入れたものも）は形が変わらない |
 | 0.95.17 | 2026-12-10 | Fill Hole fills branching tubes in one go: pick the whole ends of three or more tubes (a trunk splitting into two or three, a pipe cross) and Enter fills front and back at once. Each end is cut at two points, towards the tubes before and after it on the shortest loop round them, so it no longer matters where the tubes' own halves are split: picking a Y's halves as they lay folded up to 89 deg (test-18), now 0.2-1.5 deg; a trunk into three (test-17) 0.35 deg. The fills follow when a tube moves. To Mesh: a stitched seam no longer leaves a sliver standing across the surface (several stitched vertices in a row along a curved seam), which turned the vertex normals beside it up to 45 deg since 0.95.15 (the bench's corner_unequal; now 5.6 deg, at an open edge). |

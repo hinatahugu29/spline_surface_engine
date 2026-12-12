@@ -180,7 +180,7 @@ class SS_OT_fill_hole(pick.ModalPicker, bpy.types.Operator):
                 "merge": True, "quad_cap": True, "curve_planes": True,
                 "fair_inside": True,
                 "split_concave": True,
-                "aim_curved": True, "close_gaps": self.close_gaps, "fair_spaced": True, "spoke_curv": True, "fine": True,
+                "aim_curved": True, "close_gaps": self.close_gaps, "fair_spaced": True, "spoke_curv": 2, "fine": True,
                 "any_order": True, "rim_bend": True, "spoke_bend": True, "steep_ends": True,
                 "corner_reach": True,
                 "cusp_smooth": True}

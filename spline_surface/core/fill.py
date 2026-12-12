@@ -661,6 +661,59 @@ def _spoke_bends(loop, alpha, T_mid, dirs, lengths, nc):
     return foot, centre
 
 
+SPOKE_FORM_SAMPLES = 25
+
+
+def _spoke_form_rows(spoke, k_foot, k_centre, nc):
+    """Second cross-derivative rows on both sides of a spoke for G2 across it
+    (spoke_curv=2). G2 asks one second fundamental form along the spoke for both
+    quads. In the frame (spoke tangent e, its perpendicular p in the tangent plane)
+    it is [[ks, tw], [tw, kp]]: ks the spoke's own normal curvature and tw its twist
+    (how the normal turns across it along the way), both fixed by the spoke and the
+    G1 tangent planes; only kp, the curvature straight across, is free. A cross
+    derivative X = a e + b p then needs the normal part a^2 ks + 2ab tw + b^2 kp
+    of the second derivative along it. The rows before gave every X one curvature
+    whatever its slant (right only where X stood square to the spoke and the hole
+    bent alike every way), so the two quads disagreed by the spoke's own curvature
+    and twist. kp runs from what the side's own curvature asks at the foot to
+    k_centre at the centre."""
+    E, X, Y = spoke
+    t = np.linspace(0.0, 1.0, SPOKE_FORM_SAMPLES)
+    B = basis_matrix(6, 6, t)
+    d1, d2 = basis_matrix(6, 6, t, 1) @ E, basis_matrix(6, 6, t, 2) @ E
+    Xt, Yt = B @ X, B @ Y
+    dX = basis_matrix(6, 6, t, 1) @ X
+    c = np.cross(d1, Xt)
+    cl = np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-24)
+    n = c / cl
+    sgn = np.where(n @ nc < 0.0, -1.0, 1.0)[:, None]
+    dc = np.cross(d2, Xt) + np.cross(d1, dX)
+    dn = (dc - n * (n * dc).sum(1, keepdims=True)) / cl
+    n, dn = n * sgn, dn * sgn
+    sp = np.maximum(np.linalg.norm(d1, axis=1, keepdims=True), 1e-24)
+    e = d1 / sp
+    p = np.cross(n, e)
+    ks = (d2 * n).sum(1) / sp[:, 0] ** 2
+    tw = -(dn * p).sum(1) / sp[:, 0]
+
+    def normal_part(V, kp):
+        a, b = (V * e).sum(1), (V * p).sum(1)
+        return a * a * ks + 2.0 * a * b * tw + b * b * kp, b
+
+    # at the foot X runs along the side: its curvature there is the side's own
+    nf, bf = normal_part(Xt[:1], 0.0)
+    kp0 = (k_foot * float((Xt[0] ** 2).sum()) - nf[0]) / max(bf[0] ** 2, 1e-24)
+    # evenly from the foot to the centre (sooner, as the rows before, left a ridge
+    # beside the spoke: the bench's band)
+    kp = (1.0 - t) * kp0 + t * k_centre
+    rows = []
+    for V in (Xt, Yt):
+        val, _ = normal_part(V, kp)
+        Ac, *_ = np.linalg.lstsq(B, val[:, None] * n, rcond=None)
+        rows.append(Ac)
+    return tuple(rows)
+
+
 def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_flat=(),
                 fair=False, aim_curved=False, corner_reach=False, spoke_curv=False,
                 points=STAR_POINTS, spoke_bend=False):
@@ -810,7 +863,11 @@ def _star_quads(loop, ref, continuity, tension, centre=None, normal=None, aim_fl
         k_centre = float(np.mean(feet))
         g6 = greville(6, 6)
         spoke_rows = []
-        for i in range(N):
+        if spoke_curv == 2:
+            # towards the centre the mean of the feet, as before (the centre's own
+            # curvature form, fitted for spoke_bend, left bigger ridges)
+            spoke_rows = [_spoke_form_rows(spokes[i], feet[i], k_centre, nc) for i in range(N)]
+        for i in range(N if spoke_curv != 2 else 0):
             E_, X_, Y_ = spokes[i]
             dE = basis_matrix(6, 6, g6, 1) @ E_
             AX, AY = np.zeros_like(X_), np.zeros_like(Y_)

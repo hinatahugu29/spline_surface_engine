@@ -2224,6 +2224,86 @@ def test_spoke_fields_g1():
         assert np.allclose(X[-1], X1) and np.allclose(Y[-1], Y1)
 
 
+def test_spoke_form_g2():
+    """A star fill's patches bend alike across their spokes (spoke_curv=2): the
+    rows before gave every cross derivative one curvature whatever its slant to the
+    spoke, and the quads of a tee or an unequal cross disagreed by about as much as
+    the curvature itself beside their spokes."""
+    import math
+    from core.fill import fill_patches, side_from_patch
+    from core.nurbs import eval_points
+    from core.bezier import bernstein
+    t = np.linspace(0, 1, 15)
+    pinv = np.linalg.pinv(bernstein(5, t))
+
+    def pipe_ends(angles, radii, starts):
+        sides = []
+        for i, (ang, r, st) in enumerate(zip(angles, radii, starts)):
+            d = np.array([math.cos(math.radians(ang)), math.sin(math.radians(ang))])
+            p = np.array([-d[1], d[0]])
+            lat, z = np.cos(t * np.pi), np.sin(t * np.pi)
+            A = st + 4.0 * t[None, :] + 0 * lat[:, None]
+            L = -r * lat[:, None] + 0 * t[None, :]
+            Z = r * z[:, None] + 0 * t[None, :]
+            net = np.stack([pinv @ C @ pinv.T for C in (d[0] * A + p[0] * L, d[1] * A + p[1] * L, Z)], -1)
+            sides.append(side_from_patch(net[::-1] if i % 2 else net, (6, 6), 'V0'))
+        return sides
+
+    EDGES = {"U0": lambda s: (0 * s, s), "U1": lambda s: (0 * s + 1, s),
+             "V0": lambda s: (s, 0 * s), "V1": lambda s: (s, 0 * s + 1)}
+
+    def cross_curvature(P, o, u, v, d):
+        Su, Sv = eval_points(P, o, u, v, 1, 0), eval_points(P, o, u, v, 0, 1)
+        n = np.cross(Su, Sv)
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        L, M, N = [(eval_points(P, o, u, v, a, b) * n).sum(1) for a, b in ((2, 0), (1, 1), (0, 2))]
+        out = []
+        for i in range(len(u)):
+            (x, y), *_ = np.linalg.lstsq(np.stack([Su[i], Sv[i]], 1), d[i], rcond=None)
+            w = x * Su[i] + y * Sv[i]
+            out.append((L[i] * x * x + 2 * M[i] * x * y + N[i] * y * y) / np.dot(w, w))
+        return np.array(out), n
+
+    def worst(parts):
+        s = np.linspace(0.2, 0.8, 13)
+        dense = np.linspace(0, 1, 401)
+        out = 0.0
+        for ia, (Pa, oa) in enumerate(parts):
+            for ea, fa in EDGES.items():
+                ua, va = fa(s)
+                pa = eval_points(Pa, oa, ua, va)
+                for ib, (Pb, ob) in enumerate(parts):
+                    if ib == ia:
+                        continue
+                    for eb, fb in EDGES.items():
+                        ub, vb = fb(dense)
+                        pb = eval_points(Pb, ob, ub, vb)
+                        dist = np.linalg.norm(pa[:, None] - pb[None], axis=2)
+                        if dist.min(1).max() > 1e-4:
+                            continue                     # not a shared edge
+                        j = dist.argmin(1)
+                        tang = eval_points(Pa, oa, ua, va, *((1, 0) if ea[0] == "V" else (0, 1)))
+                        _, na = cross_curvature(Pa, oa, ua, va, tang)
+                        acr = np.cross(na, tang)
+                        acr /= np.linalg.norm(acr, axis=1, keepdims=True)
+                        ka, _ = cross_curvature(Pa, oa, ua, va, acr)
+                        kb, nb = cross_curvature(Pb, ob, ub[j], vb[j], acr)
+                        kb = kb * np.sign((na * nb).sum(1))
+                        out = max(out, float((np.abs(ka - kb) / np.maximum(np.abs(kb), 0.2)).max()))
+        return out
+
+    flags = dict(merge=True, quad=True, curve_planes=True, fair_inside=True, split_concave=True,
+                 aim_curved=True, corner_reach=True, cusp_smooth=True, close_gaps=True,
+                 fair_spaced=True, fine=True, any_order=True, spoke_bend=True)
+    for name, case in (("tee", ([0, 90, 180], [1, 1, 1], [2, 2, 2])),
+                       ("cross", ([0, 90, 180, 270], [1, 0.6, 1, 0.6], [2, 1.6, 2, 1.6]))):
+        sides = pipe_ends(*case)
+        old = worst(fill_patches(sides, 'G2', 1.0, 1e-3, 'AUTO', spoke_curv=True, **flags))
+        new = worst(fill_patches(sides, 'G2', 1.0, 1e-3, 'AUTO', spoke_curv=2, **flags))
+        print("%s: curvature across the spokes %.0f%% apart, before %.0f%%" % (name, 100 * new, 100 * old))
+        assert new < 0.1 and old > 0.3, (name, new, old)
+
+
 def test_partial_contact_tight_bend():
     """On a tight bend the normal turns quickly: both normals must be read at the same
     point, right on the edge (stepping a hair inside moved them apart along the edge
@@ -2757,13 +2837,6 @@ def test_site_guide_matches_superhive():
     site = open(os.path.join(root, "docs", "en", "index.md"), encoding="utf-8").read()
     assert body in site, "docs/en/index.md is out of date: copy the body of docs/superhive_documentation.html"
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-            print("ok", name)
-
-
 def test_fill_spoke_bend():
     """Holes cut out of a saddle, a dome and a cylinder, filled with a centre
     point: a new fill (spoke_bend) bends its spokes as the surface does at both
@@ -2839,3 +2912,10 @@ def test_segment_counts_piece_boost():
             assert got[0][0] == 3 * piece_u, got
         else:            # it would be far finer than its own size asks: stitched instead
             assert got[0][0] < 2 * alone, (got, alone)
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)
