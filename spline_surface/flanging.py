@@ -11,7 +11,7 @@ import json
 import bpy
 
 from . import pick, zebra
-from .orienting import face_like
+from .orienting import face_across, face_like
 from .bridge.write_surface import build_surface_data, new_patch_object
 from .rebuild import compute_flange
 from .filleting import flange_recipe, set_flange
@@ -131,7 +131,11 @@ class SS_OT_flange(pick.ModalPicker, bpy.types.Operator):
         wall = new_patch_object(source.name + "_flange", cu)
         context.collection.objects.link(wall)
         store_meta(wall, meta)
-        face_like(wall, source, settings)
+        if outside:
+            # set off from the patch: no shared edge for face_like to compare across
+            face_across(wall, 'V0', source, self.edge, settings)
+        else:
+            face_like(wall, source, settings)
         _make_active(context, wall)
         if outside:
             why = call_op(bpy.ops.spline_surface.bridge_edges,

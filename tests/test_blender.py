@@ -1447,6 +1447,56 @@ def fill_tube_branch():
             bpy.data.objects.remove(o)
 
 
+def flange_outside_faces():
+    """An Outside flange wall is set off from its patch, so it never shared an edge to
+    be turned by: it could face against the patch (back-face red in test-22). Now
+    every wall faces like its patch, and Flip Normals turns a wall that its rounded
+    fold is built from (before, it was left as it was), the fold keeping its shape."""
+    from spline_surface import orienting
+    from spline_surface.core.continuity import find_shared_edge, grade, measure
+    from spline_surface.core.nurbs import eval_points
+    st = bpy.context.scene.spline_surface
+    bpy.context.scene.cursor.location = (0, 4200, 0)
+    bpy.ops.spline_surface.add_patch(shape='DOME')
+    plate = bpy.context.active_object
+    walls = []
+    for e in ('U0', 'U1', 'V0', 'V1'):
+        before = set(bpy.data.objects.keys())
+        assert bpy.ops.spline_surface.flange(source=plate.name, edge=e, length=0.3, angle=90.0,
+                                             radius=0.1, outside=True) == {'FINISHED'}
+        walls += [bpy.data.objects[k] for k in set(bpy.data.objects.keys()) - before
+                  if json.loads(bpy.data.objects[k][spline_surface.operators.META_KEY])['method'] == 'flange']
+    turned = []
+    orig = orienting.turn_over
+    orienting.turn_over = lambda ob, s: turned.append(ob.name)
+    try:
+        for w, e in zip(walls, ('U0', 'U1', 'V0', 'V1')):
+            orienting.face_across(w, 'V0', plate, e, st)
+    finally:
+        orienting.turn_over = orig
+    flipped = [w.name for w in walls if json.loads(w[spline_surface.operators.META_KEY]).get("normal_flip")]
+    print("outside walls turned on making:", flipped, "facing against the patch now:", turned)
+    assert not turned and flipped, (turned, flipped)
+    g = np.linspace(0, 1, 9)
+    a, b = [x.ravel() for x in np.meshgrid(g, g, indexing="ij")]
+    wall = walls[0]
+    fold = [o for o in bpy.data.objects if o.name.startswith(plate.name) and o.name.endswith("_blend")
+            and wall.name in json.loads(o[spline_surface.operators.META_KEY])["sources"]][0]
+    P, o = world_net(fold)
+    fold_before, fold_facing = eval_points(P, o, a, b), orienting.facing(P)
+    wall_facing = orienting.facing(world_net(wall)[0])
+    select([wall])
+    assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'}
+    P, o = world_net(fold)
+    moved = np.linalg.norm(eval_points(P, o, a, b)[:, None] - fold_before[None], axis=2).min(1).max()
+    print("wall flipped:", np.dot(orienting.facing(world_net(wall)[0]), wall_facing) < 0, "fold moved", moved)
+    assert np.dot(orienting.facing(world_net(wall)[0]), wall_facing) < 0
+    assert moved < 1e-9 and np.dot(orienting.facing(P), fold_facing) > 0
+    nw, ow = world_net(wall)
+    sh = find_shared_edge(P, nw, 1e-4, o, ow)
+    assert sh is not None and grade(measure(P, nw, *sh[:3], o, ow)) in ('G1', 'G2')
+
+
 def fill_tube_slanted_arm():
     """Fill Hole on a Y whose arms both lie to one side of the other arm's
     end, one arm's end cut slanting past the crotch (test-21, v0.95.19).
@@ -3950,8 +4000,15 @@ def run():
     assert json.loads(fp[spline_surface.operators.META_KEY]).get("normal_flip") is True
     assert bpy.ops.spline_surface.regenerate() == {'FINISHED'} and facing(fp) * before < 0, "rebuild lost the flip"
     assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'} and facing(fp) * before > 0
-    # a patch others are built from stays as it is (their edge names would move)
-    fa_before = facing(fa)
+    # a patch only a bridge is built from turns (v0.95.21); the bridge keeps facing its way
+    fa_before, fbr_before = facing(fa), facing(fbr)
+    select([fa])
+    assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'} and facing(fa) * fa_before < 0
+    assert facing(fbr) * fbr_before > 0
+    assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'} and facing(fa) * fa_before > 0
+    # one that something else is built from stays as it is (their edge names would move)
+    assert bpy.ops.spline_surface.extend_edge(source=fa.name, edge='U0', length=0.5,
+                                              continuity='G1') == {'FINISHED'}
     select([fa])
     assert bpy.ops.spline_surface.flip_normals() == {'FINISHED'} and facing(fa) == fa_before
     # a hand-edited patch flips and stays hand-edited (Live Update must not overwrite it)
@@ -3997,6 +4054,7 @@ def run():
     fill_pipe_cross_gaps()
     fill_tube_branch()
     fill_tube_slanted_arm()
+    flange_outside_faces()
     bridge_round_bends()
     fill_concave_l()
     fill_dome_pentagon()

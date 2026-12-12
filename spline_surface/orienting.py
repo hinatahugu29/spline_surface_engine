@@ -5,8 +5,10 @@ or Sweep derive those from their edges, so a new patch can come out facing again
 neighbour (a different shade in a MatCap, back-face colour in Face Orientation, and
 reversed faces in To Mesh). Turning a patch over reverses its u direction; recipe
 patches remember that as "normal_flip", which compute_from_meta applies last.
-Patches other patches are built from are not turned (their edge names would move under
-the patches that use them); the rest of their group is turned to match instead.
+Align Normals does not turn patches other patches are built from (their edge names would
+move under the patches that use them); the rest of their group is turned to match
+instead. Flip Normals turns such a patch when only bridges read it (a Flange wall and
+its rounded fold): their edge names are carried over (turn_with_users).
 """
 import json
 
@@ -14,8 +16,10 @@ import bpy
 import numpy as np
 
 from .core.continuity import find_shared_edge
+from .core.nurbs import eval_points
 from .core.orient import facing_flips, flip_net, same_facing
-from .live import dependency_graph
+from .graph import _inputs
+from .live import dependency_graph, update_chain
 from .recipe import META_KEY, hand_edited, replace_net, store_meta, world_net
 
 
@@ -44,6 +48,84 @@ def face_like(ob, ref, settings):
     if shared is None or same_facing(*shared[:3]):
         return False
     turn_over(ob, settings)
+    return True
+
+
+_OUTWARD = {'U0': (0.0, 0.5, 0, -1.0), 'U1': (1.0, 0.5, 0, 1.0),
+            'V0': (0.5, 0.0, 1, -1.0), 'V1': (0.5, 1.0, 1, 1.0)}
+
+
+def face_across(ob, edge, ref, ref_edge, settings):
+    """Turn `ob` over if it faces against `ref` across a gap between their edges (a
+    Flange wall set off from its patch, the fold bridged later). Seen from the edge
+    line, a sheet running out of ref over its edge and on into ob over ob's edge
+    keeps its front on the same side of that line. Returns whether it was turned."""
+    try:
+        (P, o), (R, ro) = world_net(ob), world_net(ref)
+    except ValueError:
+        return False
+
+    def frame(net, orders, e, at=None):
+        u, v, axis, sign = _OUTWARD[e]
+        if at is not None:                    # the point on this edge nearest `at`
+            t = np.linspace(0.0, 1.0, 101)
+            uu, vv = (t, np.full_like(t, v)) if axis == 1 else (np.full_like(t, u), t)
+            k = int(np.linalg.norm(eval_points(net, orders, uu, vv) - at, axis=1).argmin())
+            u, v = uu[k], vv[k]
+        a, b = np.array([u]), np.array([v])
+        Su, Sv = eval_points(net, orders, a, b, 1, 0)[0], eval_points(net, orders, a, b, 0, 1)[0]
+        out = sign * (Su if axis == 0 else Sv)
+        return eval_points(net, orders, a, b)[0], np.cross(Su, Sv), Sv if axis == 0 else Su, out
+
+    p_r, n_r, along, out_r = frame(R, ro, ref_edge)
+    _, n_o, _, out_o = frame(P, o, edge, p_r)
+    # ref's front side of the edge line, going out of ref; ob's, going into ob
+    side_r = np.dot(n_r, np.cross(along, out_r))
+    side_o = np.dot(n_o, np.cross(along, -out_o))
+    if abs(side_r) < 1e-24 or abs(side_o) < 1e-24 or side_r * side_o > 0.0:
+        return False
+    turn_over(ob, settings)
+    return True
+
+
+_SWAP = {'U0': 'U1', 'U1': 'U0'}
+
+
+def turn_with_users(ob, settings, context, down):
+    """Turn over a patch that others are built from, when they are all plain bridges
+    (Bridge Edges, no via curves) that read it as one of their two edges and nothing
+    reads them in turn: a Flange wall set off from its patch and its rounded fold.
+    Turning reverses u, so a bridge's U0 / U1 on it trade names; a V edge only runs
+    the other way, which a bridge pairs by itself. A bridge that comes out facing the
+    other way afterwards is turned back. Returns False (nothing changed) otherwise."""
+    users = [bpy.data.objects.get(n) for n in down.get(ob.name, ())]
+    metas = []
+    for u in users:
+        meta = json.loads(u[META_KEY]) if u is not None and META_KEY in u else None
+        if (meta is None or meta.get("method") != "blend" or meta.get("vias")
+                or 'CURVE' in meta.get("edges", []) or down.get(u.name)
+                or hand_edited(u, meta)
+                or _inputs(meta).count(ob.name) != 1 or ob.name not in meta.get("sources", [])):
+            return False
+        metas.append(meta)
+    before = {}
+    for u in users:
+        try:
+            before[u.name] = facing(world_net(u)[0])
+        except ValueError:
+            return False
+    turn_over(ob, settings)
+    for u, meta in zip(users, metas):
+        i = meta["sources"].index(ob.name)
+        meta["edges"][i] = _SWAP.get(meta["edges"][i], meta["edges"][i])
+        store_meta(u, meta)
+    update_chain([ob.name], context)
+    for u in users:
+        try:
+            if np.dot(facing(world_net(u)[0]), before[u.name]) < 0.0:
+                turn_over(u, settings)
+        except ValueError:
+            pass
     return True
 
 
@@ -100,7 +182,8 @@ class SS_OT_flip_normals(bpy.types.Operator):
     bl_label = "Flip Normals"
     bl_description = ("Turn the selected patches over (same surface, the other side faces out). "
                       "The flip is part of the patch's recipe, so Live Update keeps it. Patches "
-                      "that others are built from are left as they are")
+                      "that others are built from are left as they are, unless only bridges "
+                      "read them (a Flange wall and its rounded fold)")
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -113,7 +196,11 @@ class SS_OT_flip_normals(bpy.types.Operator):
         turned, stuck = [], []
         for ob in [o for o in context.selected_objects if o.type == 'SURFACE']:
             if down.get(ob.name):
-                stuck.append(ob.name)
+                if turn_with_users(ob, settings, context, down):
+                    turned.append(ob.name)
+                    down = dependency_graph()
+                else:
+                    stuck.append(ob.name)
                 continue
             meta = json.loads(ob[META_KEY]) if META_KEY in ob else None
             try:
