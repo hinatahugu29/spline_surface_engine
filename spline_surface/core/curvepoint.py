@@ -331,3 +331,39 @@ def split_chain(A, L, R, cuts, cyclic=False):
     chains with the very same points and handles."""
     A, L, R = (np.asarray(x, float) for x in (A, L, R))
     return [(A[r], L[r], R[r]) for r in split_runs(len(A), cuts, cyclic)]
+
+
+def move_point(A, L, R, i, delta):
+    """Anchor i moved by delta with both its handles (as G moves it); the other
+    points stay where they are. Returns new (A, L, R)."""
+    A, L, R = (np.array(x, float) for x in (A, L, R))
+    d = np.asarray(delta, float)
+    A[i] += d
+    L[i] += d
+    R[i] += d
+    return A, L, R
+
+
+def is_smooth(A, L, R, i, cos_tol=1e-4):
+    """Do anchor i's handles point opposite ways (a smooth point, not a corner)?"""
+    a, b = np.asarray(L[i], float) - A[i], np.asarray(R[i], float) - A[i]
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if na < 1e-12 or nb < 1e-12:
+        return False
+    return float(np.dot(a, b)) < -(1.0 - cos_tol) * na * nb
+
+
+def move_handle(A, L, R, i, side, tip, aligned):
+    """Handle `side` ('L' or 'R') of anchor i put at `tip`. With `aligned` the other
+    handle turns to point the opposite way, keeping its length (Blender's Aligned);
+    without, it stays as it is (Free). Returns new (A, L, R)."""
+    A, L, R = (np.array(x, float) for x in (A, L, R))
+    tip = np.asarray(tip, float)
+    own, other = (L, R) if side == 'L' else (R, L)
+    own[i] = tip
+    d = tip - A[i]
+    ln = np.linalg.norm(d)
+    if aligned and ln > 1e-12:
+        keep = np.linalg.norm(other[i] - A[i])
+        other[i] = A[i] - d / ln * keep
+    return A, L, R

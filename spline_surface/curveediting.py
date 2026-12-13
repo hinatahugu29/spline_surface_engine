@@ -26,6 +26,7 @@ from mathutils.geometry import intersect_line_plane
 from . import pick
 from .core.curvepoint import (arc_param, arc_table, dissolve_point, insert_point, nearest,
                               point_at, segments, slide_point, split_runs)
+from .core.curvepoint import is_smooth, move_handle, move_point
 from .core.curvepull import chain_plane, pull_curve, pull_gain, smooth_points
 from .core.softpull import PROFILES
 
@@ -192,8 +193,11 @@ class _CurveTool(pick.ModalPicker):
                       "shape does not change). Drag on a curve: pull it, the rest follows softly "
                       "(Wheel: range, F: falloff, E: pin the ends, N: crossing curves follow, "
                       "V / P / X / Y / Z: view plane / the curve's own plane / an axis). Drag a "
-                      "point: slide it along the curve (Shift+drag: pull it). Ctrl+click a point: remove it, keeping "
-                      "the shape. K over a curve or a point: cut the curve there (into separate "
+                      "point: slide it along the curve (Shift+drag: pull it; Ctrl+drag: move just that "
+                      "point with its handles). The point under or last near the mouse shows its "
+                      "handles: drag a handle's tip to turn and stretch it (a smooth point keeps both "
+                      "in line, a corner moves one; Shift+drag the other way round). Ctrl+click a "
+                      "point: remove it, keeping the shape. K over a curve or a point: cut the curve there (into separate "
                       "curves on Enter). Ctrl+Z takes back one edit, Enter keeps them, Esc drops all")
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -227,6 +231,9 @@ class _CurveTool(pick.ModalPicker):
         self._press = None
         self._slide = None
         self._pull = None
+        self._ptmove = None         # Ctrl+drag a point: it alone moves
+        self._hdrag = None          # dragging a handle's tip
+        self._shown = None          # (key, anchor) whose handles are drawn and can be grabbed
         self._note = ""
         self._picker = pick.Overlay(context, self._lines, self._label)
         context.window_manager.modal_handler_add(self)
@@ -252,9 +259,10 @@ class _CurveTool(pick.ModalPicker):
     def _header(self, context):
         move = {'VIEW': "view plane", 'PLANE': "curve's plane"}.get(self._move, self._move)
         title = ("Curve Pull (%d edits): drag on a curve or a point: pull   click curve: add point   "
-                 "Shift+drag point: "
+                 "Ctrl+drag point: move it   drag handle tip: turn it   Shift+drag point: "
                  if self._for_pull else
-                 "Curve Points (%d edits): click curve: add point   drag curve: pull   drag point: ")
+                 "Curve Points (%d edits): click curve: add point   drag curve: pull   "
+                 "Ctrl+drag point: move it   drag handle tip: turn it   drag point: ")
         context.area.header_text_set(
             (title + "slide (an end: move, S snap %s)   Ctrl+click point: remove   K: cut here%s   "
              "Wheel: range %.3g   F: %s   E: ends %s   N: crossings %s   V/P/X/Y/Z: %s   "
@@ -296,29 +304,49 @@ class _CurveTool(pick.ModalPicker):
             if key in self._chains and i < len(self._chains[key][0]):
                 out.append((_cut_mark(self._chains[key][0][i], self._mark_size * 1.8),
                             pick.COLOR_SELECTED, 3.0))
+        shown = self._shown_handles()
+        if shown is not None:
+            key, i = shown
+            A, L, R, cyc = self._chains[key]
+            out.append((np.array([L[i], A[i], R[i]]), pick.COLOR_PREVIEW, 1.5))
+            for tip in (L[i], R[i]):
+                out.append((_dot(tip, self._mark_size * 0.7), pick.COLOR_PREVIEW, 2.0))
         hover = self._hover
         if self._pull:
             for run in self._reach(self._pull["key"], self._pull["t"]):
                 out.append((run, pick.COLOR_SELECTED, 3.0))
         elif hover is not None and (hover[0] == 'CURVE' or (
-                self._point_pulls() and not self._is_end(hover))):
+                hover[0] == 'POINT' and self._point_pulls() and not self._is_end(hover))):
             for run in self._reach(hover[1], float(hover[2])):
                 out.append((run, pick.COLOR_PREVIEW, 2.5))
         if hover is not None:
             kind, key, _, p = hover
-            col = pick.COLOR_SELECTED if (self._slide or self._pull) else pick.COLOR_HOVER
-            out.append((_cross(p, self._mark_size * (1.6 if kind == 'POINT' else 1.2)), col, 3.0))
+            col = (pick.COLOR_SELECTED if (self._slide or self._pull or self._ptmove or self._hdrag)
+                   else pick.COLOR_HOVER)
+            if kind == 'HANDLE':
+                out.append((_dot(p, self._mark_size * 1.2), col, 3.0))
+            else:
+                out.append((_cross(p, self._mark_size * (1.6 if kind == 'POINT' else 1.2)), col, 3.0))
         return out
 
     def _label(self):
-        if self._hover is None or self._slide or self._pull or self._endmove:
+        if self._hover is None or self._slide or self._pull or self._endmove or self._ptmove \
+                or self._hdrag:
             return None
         kind, key, i, p = self._hover
-        if kind == 'POINT' and self._is_end(self._hover):
-            text = "drag: move the end (S: snap %s)   Ctrl+click: remove" % ("on" if self._snap else "off")
+        if kind == 'HANDLE':
+            A, L, R, cyc = self._chains[key]
+            smooth = is_smooth(A, L, R, i[0])
+            text = ("drag: turn the handle, the other stays in line   Shift+drag: this one only"
+                    if smooth else
+                    "drag: turn this handle only   Shift+drag: the other one lines up")
+        elif kind == 'POINT' and self._is_end(self._hover):
+            text = ("drag: move the end (S: snap %s)   Ctrl+drag: move it freely   Ctrl+click: remove"
+                    % ("on" if self._snap else "off"))
         elif kind == 'POINT':
-            text = ("drag: pull   Shift+drag: slide   Ctrl+click: remove" if self._point_pulls() else
-                    "drag: slide   Shift+drag: pull   Ctrl+click: remove")
+            text = ("drag: pull   Shift+drag: slide   Ctrl+drag: move   Ctrl+click: remove"
+                    if self._point_pulls() else
+                    "drag: slide   Shift+drag: pull   Ctrl+drag: move   Ctrl+click: remove")
             text += "   K: %s" % ("no cut here" if (key, i) in self._marks else "cut here")
         else:
             text = "click: add a point   drag: pull   K: cut here"
@@ -334,7 +362,14 @@ class _CurveTool(pick.ModalPicker):
                 out[i] = (s.x, s.y)
         return out
 
-    def _pick(self, context, mouse):
+    def _shown_handles(self):
+        """(key, anchor) whose handles are drawn, or None."""
+        sh = self._shown
+        if sh is None or sh[0] not in self._chains or sh[1] >= len(self._chains[sh[0]][0]):
+            return None
+        return sh
+
+    def _pick(self, context, mouse, handles=True):
         m = np.array(mouse, float)
         best, best_d = None, POINT_PIXELS
         for key, (A, L, R, cyc) in self._chains.items():
@@ -342,7 +377,23 @@ class _CurveTool(pick.ModalPicker):
             i = int(d.argmin())
             if d[i] < best_d:
                 best, best_d = ('POINT', key, i, A[i]), d[i]
+        shown = self._shown_handles() if handles else None
+        if shown is not None:
+            key, i = shown
+            A, L, R, cyc = self._chains[key]
+            anchor = self._screen(context, [A[i]])[0]
+            for side, tip in (('L', L[i]), ('R', R[i])):
+                s = self._screen(context, [tip])[0]
+                # a tip on top of its point: the point wins (else a short handle's
+                # point could not be grabbed)
+                if np.linalg.norm(s - anchor) < POINT_PIXELS:
+                    continue
+                d = float(np.linalg.norm(s - m))
+                if d < POINT_PIXELS and (best is None or d < best_d):
+                    best, best_d = ('HANDLE', key, (i, side), tip), d
         if best is not None:
+            if best[0] == 'POINT':
+                self._shown = (best[1], best[2])
             return best
         best_d = pick.PICK_RADIUS
         for key in self._chains:
@@ -446,7 +497,7 @@ class _CurveTool(pick.ModalPicker):
     def _toggle_cut(self, context, mouse):
         """K: mark (or unmark) a cut at the point under the mouse; on a curve, add
         a point there first (exact, the shape does not change)."""
-        hover = self._pick(context, mouse)
+        hover = self._pick(context, mouse, handles=False)
         if hover is None:
             return
         kind, key, where, _ = hover
@@ -467,7 +518,7 @@ class _CurveTool(pick.ModalPicker):
             self._begin()
             self._marks ^= {(key, where)}
         self._note = "   (%d cut(s) on Enter)" % len(self._marks)
-        self._hover = self._pick(context, mouse)
+        self._hover = self._pick(context, mouse, handles=False)
 
     def _cuts(self):
         """The marked cuts as {key: [anchors]} for split_curves (made on Enter)."""
@@ -516,6 +567,50 @@ class _CurveTool(pick.ModalPicker):
         self._chains[s["key"]] = (A2, L2, R2, cyc)
         self._hover = ('POINT', s["key"], i, A2[i])
         self._note = "   (sliding: shape off by %.3g)" % err
+
+    # ------------------------------------------------------------ move a point / a handle
+    def _start_ptmove(self, context):
+        _, key, i, p = self._press["hover"]
+        self._begin()
+        self._touch(key[0])
+        A, L, R, cyc = self._chains[key]
+        self._ptmove = {"key": key, "i": i, "chain": (A, L, R, cyc), "anchor": np.array(p),
+                        "plane": chain_plane(A, L, R)}
+        self._shown = (key, i)
+
+    def _drag_ptmove(self, context, mouse):
+        M = self._ptmove
+        A, L, R, cyc = M["chain"]
+        delta = self._delta(context, mouse, M["anchor"], M["plane"])
+        A2, L2, R2 = move_point(A, L, R, M["i"], delta)
+        name, idx = M["key"]
+        write_spline(bpy.data.objects[name], idx, A2, L2, R2)
+        self._chains[M["key"]] = (A2, L2, R2, cyc)
+        self._hover = ('POINT', M["key"], M["i"], A2[M["i"]])
+        self._note = "   (moving the point %.3g%s)" % (
+            float(np.linalg.norm(delta)), "" if self._move == 'VIEW' else
+            " along " + ("the curve's plane" if self._move == 'PLANE' else self._move))
+
+    def _start_hdrag(self, context):
+        _, key, (i, side), p = self._press["hover"]
+        self._begin()
+        self._touch(key[0])
+        A, L, R, cyc = self._chains[key]
+        # a smooth point keeps its handles in line, a corner moves one; Shift the other way
+        aligned = is_smooth(A, L, R, i) != bool(self._press["shift"])
+        self._hdrag = {"key": key, "i": i, "side": side, "chain": (A, L, R, cyc),
+                       "anchor": np.array(p), "plane": chain_plane(A, L, R), "aligned": aligned}
+
+    def _drag_hdrag(self, context, mouse):
+        H = self._hdrag
+        A, L, R, cyc = H["chain"]
+        tip = H["anchor"] + self._delta(context, mouse, H["anchor"], H["plane"])
+        A2, L2, R2 = move_handle(A, L, R, H["i"], H["side"], tip, H["aligned"])
+        name, idx = H["key"]
+        write_spline(bpy.data.objects[name], idx, A2, L2, R2)
+        self._chains[H["key"]] = (A2, L2, R2, cyc)
+        self._hover = ('HANDLE', H["key"], (H["i"], H["side"]), tip)
+        self._note = "   (handle: %s)" % ("both in line" if H["aligned"] else "this one only")
 
     # ------------------------------------------------------------ move an end
     def _is_end(self, hover):
@@ -708,6 +803,10 @@ class _CurveTool(pick.ModalPicker):
             self._drag_pull(context, self._mouse)
         if self._endmove and event.type in {'V', 'P', 'X', 'Y', 'Z', 'S'}:
             self._drag_end(context, self._mouse)
+        if self._ptmove and event.type in {'V', 'P', 'X', 'Y', 'Z'}:
+            self._drag_ptmove(context, self._mouse)
+        if self._hdrag and event.type in {'V', 'P', 'X', 'Y', 'Z'}:
+            self._drag_hdrag(context, self._mouse)
         self._header(context)
         context.area.tag_redraw()
         return True
@@ -716,9 +815,10 @@ class _CurveTool(pick.ModalPicker):
         mouse = (event.mouse_region_x, event.mouse_region_y)
         self._mouse = mouse
         if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
-            if self._slide or self._pull or self._endmove:     # drop just this stroke
-                self._undo(context)
+            if self._slide or self._pull or self._endmove or self._ptmove or self._hdrag:
+                self._undo(context)                            # drop just this stroke
                 self._slide = self._pull = self._press = self._endmove = None
+                self._ptmove = self._hdrag = None
                 self._header(context)
                 context.area.tag_redraw()
                 return {'RUNNING_MODAL'}
@@ -727,7 +827,7 @@ class _CurveTool(pick.ModalPicker):
             self._cancel_all(context)
             self._finish(context)
             return {'CANCELLED'}
-        busy = self._slide or self._pull or self._endmove
+        busy = self._slide or self._pull or self._endmove or self._ptmove or self._hdrag
         if event.type in {'RET', 'NUMPAD_ENTER', 'SPACE'} and event.value == 'PRESS' and not busy:
             self._finish(context)
             cuts = self._cuts()
@@ -751,6 +851,12 @@ class _CurveTool(pick.ModalPicker):
             if self._endmove:
                 self._drag_end(context, mouse)
                 self._header(context)
+            elif self._ptmove:
+                self._drag_ptmove(context, mouse)
+                self._header(context)
+            elif self._hdrag:
+                self._drag_hdrag(context, mouse)
+                self._header(context)
             elif self._slide:
                 self._drag_slide(context, mouse)
                 self._header(context)
@@ -760,7 +866,13 @@ class _CurveTool(pick.ModalPicker):
             elif self._press is not None:
                 moved = np.linalg.norm(np.subtract(mouse, self._press["mouse"]))
                 if moved > DRAG_PIXELS:
-                    if self._press["hover"][0] == 'POINT' and self._is_end(self._press["hover"]):
+                    if self._press["hover"][0] == 'HANDLE':
+                        self._start_hdrag(context)
+                        self._drag_hdrag(context, mouse)
+                    elif self._press["hover"][0] == 'POINT' and self._press["ctrl"]:
+                        self._start_ptmove(context)
+                        self._drag_ptmove(context, mouse)
+                    elif self._press["hover"][0] == 'POINT' and self._is_end(self._press["hover"]):
                         self._start_end(context)
                         self._drag_end(context, mouse)
                     elif self._press["hover"][0] == 'POINT' and self._point_pulls(self._press["shift"]):
@@ -786,18 +898,19 @@ class _CurveTool(pick.ModalPicker):
             if self._hover is None:
                 return {'RUNNING_MODAL'}
             kind, key, where, _ = self._hover
-            if kind == 'POINT' and event.ctrl:
-                self._dissolve(context, key, where)
-                self._hover = None
-                self._header(context)
-                context.area.tag_redraw()
-                return {'RUNNING_MODAL'}
-            self._press = {"mouse": mouse, "hover": self._hover, "shift": event.shift}
+            # Ctrl on a point: a drag moves it, a click (released without moving) removes it
+            self._press = {"mouse": mouse, "hover": self._hover, "shift": event.shift,
+                           "ctrl": event.ctrl}
             return {'RUNNING_MODAL'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
-            if self._slide or self._pull or self._endmove:
-                self._slide = self._pull = self._endmove = None
+            if self._slide or self._pull or self._endmove or self._ptmove or self._hdrag:
+                self._slide = self._pull = self._endmove = self._ptmove = self._hdrag = None
                 self._read_all()
+            elif (self._press is not None and self._press["hover"][0] == 'POINT'
+                  and self._press["ctrl"]):
+                _, key, i, _ = self._press["hover"]
+                self._dissolve(context, key, i)
+                self._hover = self._shown = None
             elif self._press is not None and self._press["hover"][0] == 'CURVE':
                 _, key, t, _ = self._press["hover"]
                 self._insert(context, key, t)
@@ -818,6 +931,14 @@ def _cross(p, size):
     s = max(size, 1e-6)
     return np.array([p - (s, 0, 0), p + (s, 0, 0), p, p - (0, s, 0), p + (0, s, 0), p,
                      p - (0, 0, s), p + (0, 0, s)])
+
+
+def _dot(p, size):
+    """A small diamond around p (a handle's tip), seen from any side."""
+    p = np.asarray(p, float)
+    s = max(size, 1e-6)
+    x, y, z = np.array([s, 0, 0]), np.array([0, s, 0]), np.array([0, 0, s])
+    return np.array([p + x, p + y, p - x, p - y, p + x, p + z, p - x, p - z, p + x])
 
 
 def _cut_mark(p, size):
@@ -1177,7 +1298,9 @@ class SS_OT_curve_pull(_CurveTool, bpy.types.Operator):
                       "curve bends smoothly around it (a point is added there first if none is "
                       "free nearby). Wheel: range, F: falloff, E: pin the ends, N: crossing "
                       "curves follow, V / P / X / Y / Z: view plane / the curve's own plane / an "
-                      "axis. Dragging a point pulls too (Shift+drag slides it along the curve). Also "
+                      "axis. Dragging a point pulls too (Shift+drag slides it along the curve, "
+                      "Ctrl+drag moves just that point). Drag a shown handle's tip to turn and "
+                      "stretch it (Shift: one side only / both in line). Also "
                       "adds and removes points like Curve Points. Ctrl+Z takes "
                       "back one pull, Enter keeps, Esc drops all")
 

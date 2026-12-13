@@ -2913,6 +2913,33 @@ def test_segment_counts_piece_boost():
         else:            # it would be far finer than its own size asks: stitched instead
             assert got[0][0] < 2 * alone, (got, alone)
 
+def test_move_point_and_handles():
+    """Curve Points (v0.95.22): Ctrl+drag moves one anchor with its handles, nothing
+    else; a handle dragged at a smooth point keeps the other in line (Aligned, its
+    length kept), at a corner (or with Shift) it moves alone (Free)."""
+    from core.curvepoint import is_smooth, move_handle, move_point
+    A = np.array([(0, 0, 0), (2, 1, 0), (4, 0, 0), (6, 1, 0)], float)
+    L = A + [(-0.5, 0, 0), (-0.6, -0.2, 0), (-0.5, 0.3, 0), (-0.5, 0, 0)]
+    R = A + [(0.5, 0, 0), (0.9, 0.3, 0), (0.4, 0.4, 0), (0.5, 0, 0)]
+    d = np.array([0.3, -0.7, 0.2])
+    A2, L2, R2 = move_point(A, L, R, 1, d)
+    assert np.allclose(A2[1], A[1] + d) and np.allclose(L2[1], L[1] + d) and np.allclose(R2[1], R[1] + d)
+    others = [0, 2, 3]
+    assert np.array_equal(A2[others], A[others]) and np.array_equal(L2[others], L[others])
+    assert np.array_equal(R2[others], R[others])
+    assert is_smooth(A, L, R, 1) and not is_smooth(A, L, R, 2)
+    tip = A[1] + np.array([-0.2, 0.8, 0.5])
+    A3, L3, R3 = move_handle(A, L, R, 1, 'L', tip, aligned=True)
+    assert np.allclose(L3[1], tip) and np.allclose(A3, A)
+    u, w = L3[1] - A[1], R3[1] - A[1]
+    assert np.isclose(np.linalg.norm(w), np.linalg.norm(R[1] - A[1]))          # length kept
+    assert np.isclose(np.dot(u, w), -np.linalg.norm(u) * np.linalg.norm(w))    # in line
+    assert is_smooth(A3, L3, R3, 1)
+    A4, L4, R4 = move_handle(A, L, R, 1, 'R', tip, aligned=False)
+    assert np.allclose(R4[1], tip) and np.array_equal(L4, L)                   # the other stays
+    for X, Y in ((L3, L), (R3, R)):
+        assert np.array_equal(np.delete(X, 1, 0), np.delete(Y, 1, 0))         # other points stay
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

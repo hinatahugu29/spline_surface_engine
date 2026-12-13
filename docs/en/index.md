@@ -105,7 +105,8 @@ title: User guide
   <tr><td>Soft Pull</td><td>L / D / T / F</td><td>Point, line or control point / line direction / taper / falloff shape</td></tr>
   <tr><td></td><td>N / X / Y / Z / V</td><td>Pull along normal / an axis / the screen</td></tr>
   <tr><td></td><td>Ctrl+Z / Enter / Esc</td><td>Undo one stroke / confirm / cancel all</td></tr>
-  <tr><td>Curve Points</td><td>Click / drag / Ctrl+click</td><td>Add a point / pull or slide / remove a point</td></tr>
+  <tr><td>Curve Points</td><td>Click / drag / Ctrl+drag / Ctrl+click</td><td>Add a point / pull or slide / move just that point (with its handles) / remove a point</td></tr>
+  <tr><td>Curve Points</td><td>Drag a handle tip / Shift+drag</td><td>Turn and stretch the handle (a smooth point keeps the other in line, a corner moves one) / the other way round</td></tr>
   <tr><td></td><td>Wheel / F / E / N</td><td>Range / falloff / pin ends / crossing curves follow</td></tr>
   <tr><td></td><td>K / Enter</td><td>Mark a cut under the mouse (again: unmark) / make the cuts and keep the edits</td></tr>
   <tr><td>Constrained Move (Edit Mode)</td><td>N / T / B / H / K</td><td>Normal / tangent / binormal / handle length only / keep G2</td></tr>

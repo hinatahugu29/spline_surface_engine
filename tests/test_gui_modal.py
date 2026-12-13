@@ -1032,6 +1032,102 @@ def s_done():
     bpy.ops.wm.quit_blender()
 
 
+# ---- Curve Points: Ctrl+drag moves one point, handle tips turn (v0.95.22)
+def s_mh_setup():
+    from spline_surface.projecting import make_bezier_curve
+    ob = make_bezier_curve("MH", np.array([(140, 0, 0), (143, 1.5, 0), (146, 0, 0), (149, 1.5, 0)],
+                                          float), bpy.context.collection)
+    ob.data.dimensions = '3D'
+    sp = ob.data.splines[0]
+    b = sp.bezier_points[1]                 # a smooth point with long handles in line
+    b.handle_left_type = b.handle_right_type = 'FREE'
+    b.handle_left, b.handle_right = (141.8, 1.5, 0), (144.2, 1.5, 0)
+    area = view()[1]
+    area.spaces[0].region_3d.view_rotation = Euler((0.0, 0.0, 0.0)).to_quaternion()
+    _focus([ob])
+    for o in bpy.context.scene.objects:
+        o.select_set(o is ob)
+    bpy.context.view_layer.objects.active = ob
+    bpy.context.view_layer.update()
+    S["mh0"] = _chain("MH")
+
+
+def _drag(a, b, shift=False, ctrl=False):
+    send('MOUSEMOVE', 'NOTHING', a)
+    send('LEFTMOUSE', 'PRESS', a, shift=shift, ctrl=ctrl)
+    send('MOUSEMOVE', 'NOTHING', ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2), shift=shift, ctrl=ctrl)
+    send('MOUSEMOVE', 'NOTHING', b, shift=shift, ctrl=ctrl)
+    send('LEFTMOUSE', 'RELEASE', b, shift=shift, ctrl=ctrl)
+
+
+def s_mh_move():
+    win, area, region = view()
+    a = to_window(S["mh0"][0][2])
+    send('MOUSEMOVE', 'NOTHING', a)
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        log("curve points invoke (move point)", bpy.ops.spline_surface.curve_points('INVOKE_DEFAULT'))
+    _drag(a, (a[0] + 10, a[1] + 40), ctrl=True)
+
+
+def s_mh_move_check():
+    A0, L0, R0, _ = S["mh0"]
+    A, L, R, _ = _chain("MH")
+    d = A[2] - A0[2]
+    rest = [0, 1, 3]
+    check("Curve Points: Ctrl+drag a point moves it alone, with its handles",
+          len(A) == 4 and np.linalg.norm(d) > 0.2 and np.allclose(L[2] - L0[2], d)
+          and np.allclose(R[2] - R0[2], d) and np.allclose(A[rest], A0[rest])
+          and np.allclose(L[rest], L0[rest]) and np.allclose(R[rest], R0[rest]), (d, A - A0))
+    S["mh1"] = (A, L, R)
+
+
+def s_mh_handle():
+    A, L, R = S["mh1"]
+    send('MOUSEMOVE', 'NOTHING', to_window(A[1]))        # the point shows its handles
+    tip = to_window(R[1])
+    _drag(tip, (tip[0] + 15, tip[1] + 35))
+
+
+def s_mh_handle_check():
+    A0, L0, R0 = S["mh1"]
+    A, L, R, _ = _chain("MH")
+    u, w = L[1] - A[1], R[1] - A[1]
+    inline = np.dot(u, w) / (np.linalg.norm(u) * np.linalg.norm(w))
+    check("Curve Points: drag a smooth point's handle tip -> the other stays in line, same length",
+          np.linalg.norm(R[1] - R0[1]) > 0.2 and inline < -0.9999 and np.allclose(A, A0)
+          and abs(np.linalg.norm(u) - np.linalg.norm(L0[1] - A0[1])) < 1e-4,
+          (inline, R[1] - R0[1]))
+    S["mh2"] = (A, L, R)
+
+
+def s_mh_handle_free():
+    A, L, R = S["mh2"]
+    send('MOUSEMOVE', 'NOTHING', to_window(A[1]))
+    tip = to_window(L[1])
+    _drag(tip, (tip[0] - 20, tip[1] + 30), shift=True)
+
+
+def s_mh_handle_free_check():
+    A0, L0, R0 = S["mh2"]
+    A, L, R, _ = _chain("MH")
+    check("Curve Points: Shift+drag a handle tip -> only that handle moves",
+          np.linalg.norm(L[1] - L0[1]) > 0.2 and np.allclose(R, R0) and np.allclose(A, A0),
+          (L[1] - L0[1], R[1] - R0[1]))
+
+
+def s_mh_undo():
+    at = to_window(S["mh2"][0][3])
+    press('Z', at, ctrl=True)                    # the Shift edit only
+    press('RET', at)
+
+
+def s_mh_undo_check():
+    A0, L0, R0 = S["mh2"]
+    A, L, R, _ = _chain("MH")
+    check("Curve Points: Ctrl+Z takes back one handle edit", np.allclose(L, L0) and np.allclose(R, R0),
+          L[1] - L0[1])
+
+
 STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust,
          s_fillet_confirm, s_fillet_check, s_esc_start, s_esc, s_esc_check,
          s_dup_start, s_dup_shift_clicks, s_dup_shift_check, s_dup_enter, s_dup_check,
@@ -1051,7 +1147,9 @@ STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust
          s_snap_setup, s_snap_drag, s_snap_check,
          s_p2_setup, s_p2_drag, s_p2_check,
          s_ax_setup, s_ax_drag, s_ax_check,
-         s_pp_setup, s_pp_drag, s_pp_check, s_pp_shift_drag, s_pp_shift_check, s_done]
+         s_pp_setup, s_pp_drag, s_pp_check, s_pp_shift_drag, s_pp_shift_check,
+         s_mh_setup, s_mh_move, s_mh_move_check, s_mh_handle, s_mh_handle_check,
+         s_mh_handle_free, s_mh_handle_free_check, s_mh_undo, s_mh_undo_check, s_done]
 
 
 def tick():
