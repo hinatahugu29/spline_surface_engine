@@ -1,6 +1,6 @@
 # Spline Surface 説明書
 
-対象バージョン：0.95.22 ／ Blender 5.0 以降（5.3 で動作確認）
+対象バージョン：0.95.23 ／ Blender 5.0 以降（5.3 で動作確認）
 
 関連文書：[機能一覧](FEATURES.md)（何ができるか） ／ [作業の流れ](WORKFLOWS.md)（目的別の手順） ／ [更新履歴](CHANGELOG.md)
 
@@ -438,7 +438,7 @@ Fair をかけた面は「手で直した面」になります（3章）。Refin
 - 箱の角（3本のフィレットが集まる所）を Fill Hole で埋めると、継ぎ目はなめらかですが、中心のまわりの曲がりがフィレットよりきつくなります。フィレットを角の近くで止めた形では、ゼブラに波模様が出ます
 - Curvature Comb / Map と Follow Arrows は、面を動かしている間、前回の計算にかかった時間の3倍ほどあけて表示中の全部の面を計算し直します。面が非常に多いと、表示が動きに遅れて付いてきます
 - Seam Colors は、面が数百枚あると最初の表示に数秒かかります（296枚で約5秒）。そのあとは、動かした面の継ぎ目だけを測り直します
-- Move Crossing と Fair Curves はベジェカーブのみ対応です
+- Move Crossing、Fair Curves、Curve Points／Curve Pull、Split はベジェカーブのみ対応です。NURBS や Poly のカーブを選んで Curve Points を押すと、そう知らせて止まります（ほかのカーブを編集し始めることはありません。0.95.23）。Blender 標準の Set Spline Type で NURBS をベジェに変えると、形が大きく変わる（点の少ないカーブでは大きさの2〜4割ずれる）ので注意してください
 - Split Patch で切った面は、作り方の記録を持たない「固定された面」になります（Match Edge と Even Gap の指定だけは引き継ぎます）
 - To Mesh で、1本の辺に3枚以上の面が付く所は、1枚の面としてつながりません（警告し、頂点グループ non_manifold に入れます。Separate Extras で小さいほうの面を別のメッシュに分けられます）
 
@@ -475,7 +475,7 @@ https://github.com/hinatahugu29/spline_surface_engine/issues
 
 | 書くこと | 例 |
 |---|---|
-| アドオンと Blender のバージョン | Spline Surface 0.95.22 ／ Blender 5.3.0 |
+| アドオンと Blender のバージョン | Spline Surface 0.95.23 ／ Blender 5.3.0 |
 | 何をしたか | 「Fillet を押して継ぎ目を2本クリックし、Enter、半径を決めてクリック」 |
 | 何が起きたか／何を期待したか | 「エラー `the radius is too large` が出た。半径0.05でも出る」 |
 | エラーメッセージ | パネルや画面下に出た文字をそのまま。コンソールに出た内容もあれば（Windows：ウィンドウ → システムコンソールの切り替え） |

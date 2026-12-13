@@ -1128,6 +1128,34 @@ def s_mh_undo_check():
           L[1] - L0[1])
 
 
+def s_nurbs_refuse():
+    """A NURBS curve picked: Curve Points says it is Bezier only, and edits no other curve."""
+    from spline_surface.curveediting import no_bezier_message
+    cu = bpy.data.curves.new("NB", 'CURVE')
+    cu.dimensions = '3D'
+    sp = cu.splines.new('NURBS')
+    sp.points.add(4)
+    for i, p in enumerate(sp.points):
+        p.co = (150 + i, (i % 2) * 1.5, 0, 1)
+    sp.order_u, sp.use_endpoint_u = 4, True
+    ob = bpy.data.objects.new("NB", cu)
+    bpy.context.collection.objects.link(ob)
+    for o in bpy.context.scene.objects:
+        o.select_set(o is ob)
+    bpy.context.view_layer.objects.active = ob
+    before = _chain("MH")
+    win, area, region = view()
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        try:
+            r = bpy.ops.spline_surface.curve_points('INVOKE_DEFAULT')
+        except RuntimeError as e:          # an ERROR report is raised here
+            r = {'CANCELLED'} if "Bezier curves only" in str(e) else str(e)
+    msg = no_bezier_message("Curve Points", [ob])
+    check("Curve Points on a NURBS curve: refused with a Bezier-only message, other curves untouched",
+          r == {'CANCELLED'} and "Bezier curves only" in msg and "Nurbs" in msg
+          and all(np.allclose(a, b) for a, b in zip(before[:3], _chain("MH")[:3])), (r, msg))
+
+
 STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust,
          s_fillet_confirm, s_fillet_check, s_esc_start, s_esc, s_esc_check,
          s_dup_start, s_dup_shift_clicks, s_dup_shift_check, s_dup_enter, s_dup_check,
@@ -1149,7 +1177,7 @@ STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust
          s_ax_setup, s_ax_drag, s_ax_check,
          s_pp_setup, s_pp_drag, s_pp_check, s_pp_shift_drag, s_pp_shift_check,
          s_mh_setup, s_mh_move, s_mh_move_check, s_mh_handle, s_mh_handle_check,
-         s_mh_handle_free, s_mh_handle_free_check, s_mh_undo, s_mh_undo_check, s_done]
+         s_mh_handle_free, s_mh_handle_free_check, s_mh_undo, s_mh_undo_check, s_nurbs_refuse, s_done]
 
 
 def tick():

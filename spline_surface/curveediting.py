@@ -182,6 +182,16 @@ def target_objects(context):
     return [o for o in vis if o.select_get()] or vis
 
 
+def no_bezier_message(tool, picked):
+    """Why there is nothing for a Bezier-only tool to edit."""
+    kinds = sorted({sp.type.title() for o in picked if o.type == 'CURVE'
+                    for sp in o.data.splines if sp.type != 'BEZIER'})
+    if kinds:
+        return ("%s works on Bezier curves only; this curve is %s"
+                % (tool, " / ".join(kinds)))
+    return "No Bezier curve to edit"
+
+
 # ---------------------------------------------------------------- Curve Points
 class _CurveTool(pick.ModalPicker):
     """Curve Points and Curve Pull: one tool, two buttons (see the classes below)."""
@@ -209,9 +219,14 @@ class _CurveTool(pick.ModalPicker):
         if context.area is None or context.area.type != 'VIEW_3D':
             self.report({'ERROR'}, "Run Curve Points in the 3D viewport")
             return {'CANCELLED'}
-        self._obs = [o.name for o in target_objects(context)]
+        obs = target_objects(context)
+        picked = (list(context.objects_in_mode) if context.mode == 'EDIT_CURVE'
+                  else [o for o in context.selected_objects if o.type == 'CURVE'])
+        if picked and not any(bezier_splines(o) for o in picked):
+            obs = []        # a NURBS or Poly curve picked: say so, do not edit other curves
+        self._obs = [o.name for o in obs if bezier_splines(o)]
         if not self._obs:
-            self.report({'ERROR'}, "No Bezier curve to edit")
+            self.report({'ERROR'}, no_bezier_message(self.bl_label, picked))
             return {'CANCELLED'}
         self._orig = {n: snapshot(bpy.data.objects[n]) for n in self._obs}
         self._history = []          # strokes: [[(object name, snapshot before)], ...]
