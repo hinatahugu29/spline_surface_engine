@@ -4,6 +4,7 @@
 
 | バージョン | 日付 | 内容 |
 |---|---|---|
+| 0.95.25 | 2026-12-14 | Active Patch panel at the top of the sidebar: change a Flange's Radius, Angle and Length afterwards from its wall or its rounded fold (Outside flanges too), a Fillet's Radius, an Extend's Length and an Offset's Distance; what is built on the patch follows, Ctrl+Z takes it back, a value that does not fit is not taken |
 | 0.95.24 | 2026-12-14 | Curve Points / Curve Pull and Soft Pull: type a distance while dragging, as with G (digits, - flips, Enter or a click keeps it; you can let go of the mouse while typing): the point, handle tip or surface moves exactly that far, the way you were dragging or along X / Y / Z (N: the surface normal in Soft Pull) |
 | 0.95.23 | 2026-12-13 | Curve Points / Curve Pull on a NURBS or Poly curve say they work on Bezier curves only and stop (in Object Mode they used to start on the other, Bezier, curves in view; in Edit Mode they started with nothing to edit) |
 | 0.95.22 | 2026-12-13 | - Curve Points／Curve Pull：オブジェクトモードのまま、点を1つだけ動かし、ハンドルを直接つかめるようにした（お客様の要望）。点を Ctrl+ドラッグでその点だけが両ハンドルごと動く（V／P／X／Y／Z が効く）。マウスを近づけた点のハンドルを表示し、先をドラッグで向きと長さを変える。滑らかな点は反対側も一直線のまま（長さはそのまま）、角の点は片側だけ、Shift+ドラッグはその逆。ハンドルの先が点に重なるときは点が優先。Ctrl+クリックの削除は、動かさずに離したときに行う。Bezier のみ |

@@ -83,7 +83,7 @@
       <li><strong>Pipe junctions</strong>: click only the pipes&rsquo; end edges and Fill Hole makes the crotch curves between them, for the upper and the lower half alike; the two halves meet smoothly along them, they follow when a pipe moves, and To Mesh welds them to the pipes as plain quads. Pick the whole ends of three or more tubes (a Y, a trunk splitting into three) and it fills front and back at once, even when both arms lie to one side</li>
       <li><strong>Quad Cap</strong>: Fill Hole closes a tube end (round, oval or rounded-rectangle) with a middle patch and patches around it, <strong>G2</strong> to the tube all round and no point where the patches pinch together, so it meshes into clean quads</li>
       <li><strong>Fillet</strong>: round creases with a chosen radius; corners where fillets meet are filled automatically</li>
-      <li><strong>Flange</strong>: fold a rounded wall off an edge, then change its angle and depth later</li>
+      <li><strong>Flange</strong>: fold a rounded wall off an edge, then change its radius, angle and depth later in the sidebar (Active Patch panel)</li>
       <li><strong>Offset Surface</strong> and <strong>Split Patch</strong> (the pieces keep their links to their neighbours)</li>
       <li><strong>Even Gap</strong>: make the gap between two panels even and their surfaces flush; the panel keeps the gap when its neighbour moves</li>
       <li><strong>Duplicate Edge as Curve</strong>: copy patch edges out as exact curves (Shift+click several) to build Coons, Network or Fill Hole patches from</li>
@@ -171,6 +171,7 @@
 <h2 style="font-size:24px;border-left:6px solid #e87d0d;padding-left:12px;margin:34px 0 14px;color:#1f2430;">Release notes</h2>
 
 <ul style="padding-left:22px;">
+  <li><strong>0.95.25</strong> (2026-12-14): New <strong>Active Patch</strong> panel at the top of the sidebar: change a <strong>Flange</strong>'s radius, angle and depth afterwards (select its wall or its rounded fold; Outside flanges too), a <strong>Fillet</strong>'s radius, an <strong>Extend</strong>'s length or an <strong>Offset</strong>'s distance by typing or dragging the value. What is built on the patch follows.</li>
   <li><strong>0.95.24</strong> (2026-12-14): <strong>Curve Points</strong>, <strong>Curve Pull</strong> and <strong>Soft Pull</strong>: type a distance while dragging, as with G (digits, - flips, Enter or a click keeps it; you can let go of the mouse while typing). The point, handle tip or surface moves exactly that far, the way you were dragging or along X / Y / Z (in Soft Pull also the surface normal).</li>
   <li><strong>0.95.23</strong> (2026-12-13): <strong>Curve Points</strong> and <strong>Curve Pull</strong> on a NURBS or Poly curve now say they work on Bezier curves only and stop, instead of starting on the other curves in view.</li>
   <li><strong>0.95.22</strong> (2026-12-13): <strong>Curve Points</strong> and <strong>Curve Pull</strong>: move a single point, or drag its handles, right in Object Mode. Ctrl+drag a point to move just that point with its handles (V / P / X / Y / Z still choose the direction); the point near the mouse shows its handles, and dragging a handle's tip turns and stretches it (a smooth point keeps the other handle in line, Shift+drag moves one side only).</li>

@@ -81,9 +81,10 @@ def flange_recipe(meta):
     return None
 
 
-def set_flange(context, ob, angle=None, length=None):
-    """Change a flange wall's angle / length after the fact. The rounded fold and everything
-    built on the wall follow. Raises ValueError (and changes nothing) if it can't be done."""
+def set_flange(context, ob, angle=None, length=None, offset=None):
+    """Change a flange wall's angle / length after the fact (and, for one made with Outside,
+    the radius it stands off by). The rounded fold and everything built on the wall follow.
+    Raises ValueError (and changes nothing) if it can't be done."""
     from . import live  # live imports rebuild, which this module imports
     meta = json.loads(ob[META_KEY])
     if flange_recipe(meta) is None:
@@ -96,6 +97,8 @@ def set_flange(context, ob, angle=None, length=None):
         target["angle"] = float(angle)
     if length is not None:
         target["length"] = float(length)
+    if offset is not None and "offset" in target:
+        target["offset"] = float(offset)
     if meta.get("method") == "flange":
         ob[META_KEY] = json.dumps(new)
         status, msg = live.rebuild(ob, context)

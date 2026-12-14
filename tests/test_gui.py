@@ -201,6 +201,19 @@ def s_check_tweak():
     # before: the patch was read with its matrix reset by the undo, the wall was
     # built in its local space and the fold could not be rounded
     flange_ok("flange length tweaked in the panel: the fold is still rounded", 1.2)
+def s_av_set():
+    # the Active Patch panel: Length of the wall, as the sidebar field sets it (then an undo step)
+    wall = next(o for o in bpy.data.objects if o.name.startswith("FlP_flange"))
+    sel([wall.name])
+    wall.ss_length = 1.5
+    with bpy.context.temp_override(**win()):
+        bpy.ops.ed.undo_push(message="Length")
+def s_check_av():
+    flange_ok("Active Patch: the wall's Length set to 1.5 from the sidebar", 1.5)
+def s_av_undo():
+    log("undo", op(bpy.ops.ed.undo))
+def s_check_av_undo():
+    flange_ok("Active Patch: Ctrl+Z takes the Length back to 1.2", 1.2)
 def s_done():
     ok = all(r for _, r in S.get("results", []))
     log("SUMMARY", "ALL OK" if ok else "FAILURES", [t for t, r in S["results"] if not r])
@@ -210,7 +223,8 @@ def s_done():
 STEPS = [s_setup, s_check0, s_move, s_check_move, s_undo, s_check_undo, s_redo, s_check_redo,
          s_rename, s_move_renamed, s_check_renamed, s_far, s_check_far, s_addrow, s_check_addrow,
          s_undo2, s_check_undo2, s_undo3, s_check_undo3, s_redo2, s_check_redo2,
-         s_flange_setup, s_check_flange, s_flange_tweak, s_check_tweak, s_done]
+         s_flange_setup, s_check_flange, s_flange_tweak, s_check_tweak,
+         s_av_set, s_check_av, s_av_undo, s_check_av_undo, s_done]
 def tick():
     if not STEPS: return None
     fn = STEPS.pop(0)

@@ -34,6 +34,7 @@ title: User guide
   <li>Every patch the add-on makes remembers how it was made (its <strong>recipe</strong>): which patch, which edge, which settings.</li>
   <li>Move a source patch or curve and everything built from it is rebuilt (<strong>Live Update</strong>, Group panel).</li>
   <li><strong>Regenerate</strong> rebuilds from the recipe at any time. Renaming a source is fine; the recipe follows the new name.</li>
+  <li>Some recipe values can be changed afterwards in the <strong>Active Patch</strong> panel at the top of the sidebar (since 0.95.25): make the patch active and type or drag the value. A Flange (its wall or its rounded fold) shows Radius, Angle and Length; a Fillet its Radius; an Extend its Length; an Offset its Distance. What is built on the patch follows. A value that does not fit (a radius too large for the wall) is not taken, and the panel says why.</li>
   <li>One Ctrl+Z undoes a tool together with everything it rebuilt.</li>
 </ul>
 

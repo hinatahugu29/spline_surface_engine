@@ -1447,6 +1447,11 @@ def fill_tube_branch():
             bpy.data.objects.remove(o)
 
 
+def flange_recipe_of(ob):
+    from spline_surface.filleting import flange_recipe
+    return flange_recipe(json.loads(ob[spline_surface.operators.META_KEY]))
+
+
 def flange_outside_faces():
     """An Outside flange wall is set off from its patch, so it never shared an edge to
     be turned by: it could face against the patch (back-face red in test-22). Now
@@ -3568,6 +3573,38 @@ def run():
     assert np.allclose(world_net(bridge)[0], bridge_before, atol=1e-5)
     assert np.allclose(world_net(wall)[0], wall_before, atol=1e-5), "editing must not move the wall"
     print("flange edited afterwards")
+    # v0.95.25: the Active Patch panel edits a flange's radius, angle and length, from the wall
+    # or from its rounded fold; an Extend's length; a value that does not fit is not taken
+    from spline_surface import patchvalues
+    M = spline_surface.operators.META_KEY
+    assert patchvalues.kind(wall) == 'FLANGE' and patchvalues.kind(bridge) == 'FLANGE'
+    assert abs(bridge.ss_radius - 0.08) < 1e-6 and abs(bridge.ss_angle - 90.0) < 1e-6
+    assert abs(wall.ss_length - 0.4) < 1e-6
+    b0 = world_net(bridge)[0].copy()
+    bridge.ss_radius = 0.12
+    assert abs(json.loads(wall[M])["fillet"]["radius"] - 0.12) < 1e-6 and abs(wall.ss_radius - 0.12) < 1e-6
+    assert not np.allclose(world_net(bridge)[0], b0, atol=1e-6), "the fold must follow the radius"
+    class _Layout:                                               # the panel's draw, without a window
+        enabled = True
+        def __init__(self): self.props, self.labels = [], []
+        def column(self, **k): return self
+        def prop(self, ob, name): self.props.append(name)
+        def label(self, **k): self.labels.append(k.get("text"))
+    lay = _Layout()
+    assert patchvalues.draw(lay, bridge) and lay.props == ["ss_radius", "ss_angle", "ss_length"], lay.props
+    bridge.ss_angle = 60.0
+    assert abs(flange_recipe_of(wall)["angle"] - 60.0) < 1e-6
+    assert abs(world_net(wall)[0][..., 2].min() - (-0.4)) > 0.02
+    bridge.ss_angle = 90.0
+    wall.ss_length = 0.5
+    assert abs(world_net(wall)[0][..., 2].min() - (-0.5)) < 1e-4
+    wall.ss_length = 0.4
+    bridge.ss_radius = 50.0                                     # far too big for the wall
+    assert abs(wall.ss_radius - 0.12) < 1e-6 and bridge.name in patchvalues.ERRORS, patchvalues.ERRORS
+    bridge.ss_radius = 0.08
+    assert bridge.name not in patchvalues.ERRORS
+    assert np.allclose(world_net(bridge)[0], bridge_before, atol=1e-5)
+    assert np.allclose(world_net(wall)[0], wall_before, atol=1e-5), "back where it was"
     # a Fillet that fails part-way must not leave Live Update switched off
     import spline_surface.filleting as filleting_mod
     real_part_flips = filleting_mod.part_flips
@@ -3635,6 +3672,21 @@ def run():
         return None if sh is None else grade(measure(na, nb, *sh[:3], oa, ob_))
     print("outside flange seams", grade_of(cont, bl_o), grade_of(bl_o, wall_o))
     assert grade_of(cont, bl_o) in ('G1', 'G2') and grade_of(bl_o, wall_o) in ('G1', 'G2')
+    from spline_surface import patchvalues
+    M = spline_surface.operators.META_KEY
+    # Outside: the radius is how far the wall stands off; the bridge stays round
+    assert patchvalues.kind(bl_o) == 'FLANGE' and abs(bl_o.ss_radius - 0.2) < 1e-6
+    bl_o.ss_radius = 0.15
+    assert abs(json.loads(wall_o[M])["offset"] - 0.15) < 1e-6
+    print("outside flange radius 0.15 seams", grade_of(cont, bl_o), grade_of(bl_o, wall_o))
+    assert grade_of(cont, bl_o) in ('G1', 'G2') and grade_of(bl_o, wall_o) in ('G1', 'G2')
+    # Extend: its length; the flange built on it follows
+    assert patchvalues.kind(cont) == 'EXTEND' and abs(cont.ss_length - 1.0) < 1e-6
+    w0 = world_net(wall_o)[0].copy()
+    cont.ss_length = 1.3
+    assert abs(json.loads(cont[M])["length"] - 1.3) < 1e-6
+    assert not np.allclose(world_net(wall_o)[0], w0, atol=1e-6), "the wall on the extend must follow"
+    print("active patch values ok")
     # Copy Bug Report puts versions, settings, recipes and seams on the clipboard
     select([cont, bl_o])
     assert bpy.ops.spline_surface.copy_report() == {'FINISHED'}
