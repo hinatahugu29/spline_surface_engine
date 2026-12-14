@@ -1128,6 +1128,149 @@ def s_mh_undo_check():
           L[1] - L0[1])
 
 
+# ---- a distance typed during a drag (Curve Points, Soft Pull)
+def _type(text):
+    names = {".": 'PERIOD', "-": 'MINUS', "0": 'ZERO', "1": 'ONE', "2": 'TWO', "5": 'FIVE'}
+    for ch in text:
+        press(names[ch])
+
+
+def s_ni_setup():
+    from spline_surface.projecting import make_bezier_curve
+    ob = make_bezier_curve("NI", np.array([(160, 0, 0), (163, 1.5, 0), (166, 0, 0), (169, 1.5, 0)],
+                                          float), bpy.context.collection)
+    ob.data.dimensions = '3D'
+    area = view()[1]
+    area.spaces[0].region_3d.view_rotation = Euler((0.0, 0.0, 0.0)).to_quaternion()
+    _focus([ob])
+    for o in bpy.context.scene.objects:
+        o.select_set(o is ob)
+    bpy.context.view_layer.objects.active = ob
+    bpy.context.view_layer.update()
+    S["ni0"] = _chain("NI")
+
+
+def s_ni_move():
+    win, area, region = view()
+    a = to_window(S["ni0"][0][2])
+    send('MOUSEMOVE', 'NOTHING', a)
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        log("curve points invoke (typed)", bpy.ops.spline_surface.curve_points('INVOKE_DEFAULT'))
+    send('MOUSEMOVE', 'NOTHING', a)
+    send('LEFTMOUSE', 'PRESS', a, ctrl=True)
+    send('MOUSEMOVE', 'NOTHING', (a[0] + 10, a[1] + 20), ctrl=True)
+    send('MOUSEMOVE', 'NOTHING', (a[0] + 20, a[1] + 40), ctrl=True)
+    press('X', (a[0] + 20, a[1] + 40))
+    _type("1.5")
+    send('LEFTMOUSE', 'RELEASE', (a[0] + 20, a[1] + 40))      # the typed value holds
+    send('MOUSEMOVE', 'NOTHING', (a[0] + 60, a[1] + 60))
+    press('RET', (a[0] + 60, a[1] + 60))                         # keep the stroke
+
+
+def s_ni_move_check():
+    A0, L0, R0, _ = S["ni0"]
+    A, L, R, _ = _chain("NI")
+    d = np.array([1.5, 0.0, 0.0])
+    others = [k for k in range(4) if k != 2]
+    check("Curve Points: X, type 1.5 during a Ctrl+drag -> the point moves exactly 1.5 along X",
+          np.allclose(A[2] - A0[2], d, atol=1e-6) and np.allclose(L[2] - L0[2], d, atol=1e-6)
+          and np.allclose(A[others], A0[others]), A[2] - A0[2])
+    S["ni1"] = (A, L, R)
+
+
+def s_ni_handle():
+    A, L, R = S["ni1"]
+    send('MOUSEMOVE', 'NOTHING', to_window(A[1]))
+    tip = to_window(L[1])
+    send('MOUSEMOVE', 'NOTHING', tip)
+    send('LEFTMOUSE', 'PRESS', tip)
+    send('MOUSEMOVE', 'NOTHING', (tip[0] - 10, tip[1] + 10))
+    send('MOUSEMOVE', 'NOTHING', (tip[0] - 20, tip[1] + 20))
+    press('V', (tip[0] - 20, tip[1] + 20))
+    _type("0.5")
+    send('LEFTMOUSE', 'RELEASE', (tip[0] - 20, tip[1] + 20))
+    press('LEFTMOUSE', (tip[0] - 40, tip[1] + 40))               # a click keeps it too
+    press('RET', (tip[0] - 40, tip[1] + 40))                     # done with the tool
+
+
+def s_ni_handle_check():
+    A0, L0, R0 = S["ni1"]
+    A, L, R, _ = _chain("NI")
+    moved = float(np.linalg.norm(L[1] - L0[1]))
+    check("Curve Points: type 0.5 during a handle drag -> the tip moves exactly 0.5",
+          abs(moved - 0.5) < 1e-4 and np.allclose(A, A0), moved)
+
+
+def s_tp_setup():
+    xs, ys = np.meshgrid(np.linspace(180, 184, 6), np.linspace(0, 4, 6), indexing="ij")
+    flat = np.stack([xs, ys, np.zeros_like(xs)], -1)
+    ob = free("TP", flat)
+    _focus([ob])
+    for o in bpy.context.scene.objects:
+        o.select_set(o is ob)
+    bpy.context.view_layer.objects.active = ob
+    bpy.context.view_layer.update()
+    S["tp0"] = world_net(ob)[0].copy()
+
+
+def s_tp_pull():
+    win, area, region = view()
+    c = to_window((182.0, 2.0, 0.0))
+    send('MOUSEMOVE', 'NOTHING', c)
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        log("soft pull invoke (typed)", bpy.ops.spline_surface.soft_pull('INVOKE_DEFAULT'))
+    send('MOUSEMOVE', 'NOTHING', c)
+    for _ in range(10):                                          # a range wider than the rows
+        send('WHEELUPMOUSE', 'PRESS', c)
+    send('LEFTMOUSE', 'PRESS', c)
+    send('MOUSEMOVE', 'NOTHING', (c[0], c[1] + 10))
+    send('MOUSEMOVE', 'NOTHING', (c[0], c[1] + 20))
+    _type("0.2")                                                 # along the normal (the default)
+    send('LEFTMOUSE', 'RELEASE', (c[0], c[1] + 20))
+    press('RET', (c[0], c[1] + 20))                              # keep the stroke
+
+
+def s_tp_pull_check():
+    from spline_surface.core.nurbs import eval_surface
+    net, orders = world_net(bpy.data.objects["TP"])[:2]
+    d = net - S["tp0"]
+    g = np.linspace(0.0, 1.0, 81)
+    peak = np.abs(eval_surface(net, orders, g, g)[..., 2]).max()   # the grabbed point: the typed 0.2
+    check("Soft Pull: type 0.2 during a drag -> the patch moves along its normal only, the pull 0.2",
+          np.allclose(d[..., :2], 0.0, atol=1e-9) and abs(peak - 0.2) < 5e-3, peak)
+    S["tp1"] = net.copy()
+
+
+def s_tp_axis():
+    c = to_window((182.0, 2.0, float(S["tp1"][..., 2].max())))
+    S["tpc"] = c
+    send('MOUSEMOVE', 'NOTHING', c)
+    send('LEFTMOUSE', 'PRESS', c)
+    send('MOUSEMOVE', 'NOTHING', (c[0] + 10, c[1]))
+    send('MOUSEMOVE', 'NOTHING', (c[0] + 20, c[1]))
+    press('X', (c[0] + 20, c[1]))
+
+
+def s_tp_axis_b():
+    c = S["tpc"]
+    _type("-0.2")
+
+
+def s_tp_axis_c():
+    c = S["tpc"]
+    press('RET', (c[0] + 20, c[1]))                              # Enter keeps it
+    send('LEFTMOUSE', 'RELEASE', (c[0] + 20, c[1]))
+    press('RET', (c[0] + 20, c[1]))                              # done with the tool
+
+
+def s_tp_axis_check():
+    net = world_net(bpy.data.objects["TP"])[0]
+    d = net - S["tp1"]
+    check("Soft Pull: X, type -0.2 -> the patch moves along -X only",
+          np.allclose(d[..., 1:], 0.0, atol=1e-9) and d[..., 0].min() < -0.1
+          and d[..., 0].max() <= 1e-9, (d[..., 0].min(), np.abs(d[..., 1:]).max()))
+
+
 def s_nurbs_refuse():
     """A NURBS curve picked: Curve Points says it is Bezier only, and edits no other curve."""
     from spline_surface.curveediting import no_bezier_message
@@ -1177,7 +1320,9 @@ STEPS = [s_setup, s_fillet_start, s_fillet_pick, s_fillet_enter, s_fillet_adjust
          s_ax_setup, s_ax_drag, s_ax_check,
          s_pp_setup, s_pp_drag, s_pp_check, s_pp_shift_drag, s_pp_shift_check,
          s_mh_setup, s_mh_move, s_mh_move_check, s_mh_handle, s_mh_handle_check,
-         s_mh_handle_free, s_mh_handle_free_check, s_mh_undo, s_mh_undo_check, s_nurbs_refuse, s_done]
+         s_mh_handle_free, s_mh_handle_free_check, s_mh_undo, s_mh_undo_check, s_nurbs_refuse,
+         s_ni_setup, s_ni_move, s_ni_move_check, s_ni_handle, s_ni_handle_check,
+         s_tp_setup, s_tp_pull, s_tp_pull_check, s_tp_axis, s_tp_axis_b, s_tp_axis_c, s_tp_axis_check, s_done]
 
 
 def tick():

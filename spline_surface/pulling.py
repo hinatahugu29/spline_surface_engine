@@ -16,7 +16,7 @@ from bpy_extras.view3d_utils import (location_3d_to_region_2d, region_2d_to_orig
 from mathutils import Vector
 from mathutils.geometry import intersect_line_plane
 
-from . import pick
+from . import numinput, pick
 from .core.nurbs import eval_points, eval_surface
 from .core.softpull import PROFILES, greville, grid_weights, line_pull, point_pull, soft_pull
 from .core.split import iso_line
@@ -49,7 +49,8 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
                       "follow. Rows pinned by seams stay put, so G0/G1/G2 are kept. "
                       "Wheel: radius, N: surface normal, X/Y/Z: that axis, V: view plane, "
                       "L: origin point / line (D: direction, T: taper) / control point "
-                      "(Wheel / Shift+Wheel: rows along U / V), F: falloff shape")
+                      "(Wheel / Shift+Wheel: rows along U / V), F: falloff shape. While dragging, type "
+                      "a distance as with G (- flips, Enter or a click keeps it)")
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -76,6 +77,7 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
         self._radius = DEFAULT_RADIUS * self._size
         self._hover = None   # (name, u, v, point), or (name, i, j, point) for 'CTRL'
         self._drag = None    # dict while the button is held
+        self._num = None     # a distance typed during the drag (numinput.NumInput)
         self._mode = 'NORMAL'
         self._origin = 'POINT'
         self._dir = 'U'      # line u = const ('U') or v = const ('V')
@@ -101,7 +103,9 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
         context.area.header_text_set(
             "Soft Pull: drag (%d strokes)   Origin: %s   F falloff: %s   Move: %s   "
             "N / X Y Z / V   Ctrl+Z: undo stroke   Enter/Space: done   Esc: cancel all%s"
-            % (len(self._history), origin, self._profile.lower(), MODE_NAMES[self._mode], extra))
+            % (len(self._history), origin, self._profile.lower(), MODE_NAMES[self._mode], extra)
+            + ("   typed %s (Enter: keep, Backspace, -: flip, N / X Y Z: direction)"
+               % self._num.shown() if self._num is not None else ""))
 
     def _sample(self, name):
         net, orders, _ = self._patches[name]
@@ -210,6 +214,13 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
 
     def _delta(self, context, event):
         region, rv3d = context.region, context.region_data
+        if self._num is not None:
+            v = self._num.value()
+            if self._mode == 'NORMAL':
+                return np.asarray(self._drag["normal"], float) * v
+            if self._mode in AXES:
+                return np.array(AXES[self._mode]) * v
+            return self._drag["num_dir"] * v
         pos = (event.mouse_region_x, event.mouse_region_y)
         o = region_2d_to_origin_3d(region, rv3d, pos)
         d = region_2d_to_vector_3d(region, rv3d, pos)
@@ -271,6 +282,44 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
             self._write(context, ob, d["net"], orders)
         self._header(context, "   (anchor is pinned)" if d["gain"] == 0.0 else "")
 
+    def _keep(self, context, mouse):
+        """End the stroke in progress and keep it."""
+        d, self._drag, self._num = self._drag, None, None
+        if d["gain"] > 0.0 and np.any(d["delta"]):
+            self._history.append((d["name"], self._patches[d["name"]][0]))
+            self._set_net(context, d["name"], d["net"])
+        else:
+            self._set_net(context, d["name"], self._patches[d["name"]][0])
+        self._hover = self._pick(context, mouse)
+        self._header(context)
+        context.area.tag_redraw()
+
+    def _num_modal(self, context, event):
+        """Typing a distance during a drag. True if the event was taken."""
+        if not self._drag:
+            return False
+        if self._num is None:
+            if not numinput.starts(event):
+                return False
+            d = self._delta(context, event)            # where the mouse has it now
+            n = float(np.linalg.norm(d))
+            if n < 1e-12:
+                d = np.array(context.region_data.view_rotation @ Vector((1.0, 0.0, 0.0)))
+                n = float(np.linalg.norm(d))
+            self._drag["num_dir"] = d / n
+            self._num = numinput.NumInput()
+        if self._num.key(event):
+            self._apply(context, event)
+        elif event.value == 'PRESS' and event.type in {'RET', 'NUMPAD_ENTER', 'SPACE', 'LEFTMOUSE'}:
+            self._keep(context, (event.mouse_region_x, event.mouse_region_y))
+            return True
+        elif event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'LEFTMOUSE'}:
+            return True                                # the typed value holds
+        else:
+            return False
+        context.area.tag_redraw()
+        return True
+
     def _revert(self, context):
         d = self._drag
         net, orders, _ = self._patches[d["name"]]
@@ -278,6 +327,7 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
         if ob is not None:
             self._write(context, ob, net, orders)
         self._drag = None
+        self._num = None
 
     # ------------------------------------------------------------ modal
 
@@ -285,6 +335,7 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
         if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
             if self._drag:  # drop just the stroke in progress
                 self._revert(context)
+                self._num = None
                 self._header(context)
                 context.area.tag_redraw()
                 return {'RUNNING_MODAL'}
@@ -298,6 +349,8 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
                 and not self._drag:
             self._finish(context)
             return {'FINISHED'} if self._history else {'CANCELLED'}
+        if self._num_modal(context, event):
+            return {'RUNNING_MODAL'}
         if event.type == 'Z' and event.ctrl and event.value == 'PRESS':
             if self._history and not self._drag:
                 name, net = self._history.pop()
@@ -315,15 +368,7 @@ class SS_OT_soft_pull(pick.ModalPicker, bpy.types.Operator):
             if self._hover is not None:
                 self._start_drag(context)
         elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE' and self._drag:
-            d, self._drag = self._drag, None
-            if d["gain"] > 0.0 and np.any(d["delta"]):
-                self._history.append((d["name"], self._patches[d["name"]][0]))
-                self._set_net(context, d["name"], d["net"])
-            else:
-                self._set_net(context, d["name"], self._patches[d["name"]][0])
-            self._hover = self._pick(context, (event.mouse_region_x, event.mouse_region_y))
-            self._header(context)
-            context.area.tag_redraw()
+            self._keep(context, (event.mouse_region_x, event.mouse_region_y))
         elif event.type in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'}:
             up = event.type == 'WHEELUPMOUSE'
             if self._origin == 'CTRL':

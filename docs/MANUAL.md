@@ -1,6 +1,6 @@
 # Spline Surface 説明書
 
-対象バージョン：0.95.23 ／ Blender 5.0 以降（5.3 で動作確認）
+対象バージョン：0.95.24 ／ Blender 5.0 以降（5.3 で動作確認）
 
 関連文書：[機能一覧](FEATURES.md)（何ができるか） ／ [作業の流れ](WORKFLOWS.md)（目的別の手順） ／ [更新履歴](CHANGELOG.md)
 
@@ -308,6 +308,7 @@ Fair をかけた面は「手で直した面」になります（3章）。Refin
 |---|---|
 | F | 減衰の形：Smooth → Sphere → Linear → Sharp → Constant（Constant は範囲内をまとめて平行移動） |
 | N / X / Y / Z / V | 動かす方向：面の法線 / その軸 / 画面平面 |
+| ドラッグ中に数字 | 打った長さだけ引く（Blender の G と同じ打ち方。- で逆向き、Backspace で1字消す。打ち始めたらマウスを離してよく、Enter かクリックで決定。0.95.24） |
 | Ctrl+Z | 直前の1回を戻す |
 | Enter / Space | 確定して終わる |
 | Esc | すべて取り消して終わる |
@@ -379,6 +380,7 @@ Fair をかけた面は「手で直した面」になります（3章）。Refin
 | Soft Pull・Move Crossing | X / Y / Z / V（Soft Pull は N も） | 動かす方向 |
 | Curve Points | クリック / ドラッグ / Ctrl+ドラッグ / Ctrl+クリック | カーブ上で点を足す / カーブ上で引く・点の上で滑らせる / 点だけ動かす / 点を消す |
 | Curve Points | ハンドルの先をドラッグ / Shift+ドラッグ | 向きと長さを変える（滑らかな点は反対側も一直線、角は片側だけ）/ その逆 |
+| Curve Points・Soft Pull | ドラッグ中に数字 / - / Enter | 打った長さだけ動かす（向きは打ち始めたときのドラッグの向き、X/Y/Z ならその軸）/ 逆向き / 決定（マウスは離してよい）。Curve Points の滑らせる操作を除く |
 | | ホイール / F / E / N | 引く範囲 / 減衰の形 / 端の固定 / 交わるカーブも付いてくる |
 | | S | 端をドラッグしたとき、面の辺やカーブに吸い付くか |
 | | K | マウスの下で切る印を付ける／外す（Enter で別々のカーブに） |
@@ -475,7 +477,7 @@ https://github.com/hinatahugu29/spline_surface_engine/issues
 
 | 書くこと | 例 |
 |---|---|
-| アドオンと Blender のバージョン | Spline Surface 0.95.23 ／ Blender 5.3.0 |
+| アドオンと Blender のバージョン | Spline Surface 0.95.24 ／ Blender 5.3.0 |
 | 何をしたか | 「Fillet を押して継ぎ目を2本クリックし、Enter、半径を決めてクリック」 |
 | 何が起きたか／何を期待したか | 「エラー `the radius is too large` が出た。半径0.05でも出る」 |
 | エラーメッセージ | パネルや画面下に出た文字をそのまま。コンソールに出た内容もあれば（Windows：ウィンドウ → システムコンソールの切り替え） |

@@ -4,6 +4,7 @@
 
 | バージョン | 日付 | 内容 |
 |---|---|---|
+| 0.95.24 | 2026-12-14 | Curve Points / Curve Pull and Soft Pull: type a distance while dragging, as with G (digits, - flips, Enter or a click keeps it; you can let go of the mouse while typing): the point, handle tip or surface moves exactly that far, the way you were dragging or along X / Y / Z (N: the surface normal in Soft Pull) |
 | 0.95.23 | 2026-12-13 | Curve Points / Curve Pull on a NURBS or Poly curve say they work on Bezier curves only and stop (in Object Mode they used to start on the other, Bezier, curves in view; in Edit Mode they started with nothing to edit) |
 | 0.95.22 | 2026-12-13 | - Curve Points／Curve Pull：オブジェクトモードのまま、点を1つだけ動かし、ハンドルを直接つかめるようにした（お客様の要望）。点を Ctrl+ドラッグでその点だけが両ハンドルごと動く（V／P／X／Y／Z が効く）。マウスを近づけた点のハンドルを表示し、先をドラッグで向きと長さを変える。滑らかな点は反対側も一直線のまま（長さはそのまま）、角の点は片側だけ、Shift+ドラッグはその逆。ハンドルの先が点に重なるときは点が優先。Ctrl+クリックの削除は、動かさずに離したときに行う。Bezier のみ |
 | 0.95.21 | 2026-12-12 | - Flange（Outside）：本体から離して作る壁が、本体と逆を向くことがあった（Face Orientation で赤、test-22）。本体と辺を共有しないので向きを合わせる処理が効いていなかった。今は本体の辺から壁の辺へ面が続く向きで判断して、本体に合わせる。 - Flip Normals：Bridge Edges の橋だけが元にしている面（Flange の壁など）も裏返せるようにした（前は「ほかの面が作られている」として裏返さなかった）。橋が使う辺の名前を付け替え、橋の形と向きは変わらない |

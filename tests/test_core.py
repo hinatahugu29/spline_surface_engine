@@ -2941,6 +2941,22 @@ def test_move_point_and_handles():
         assert np.array_equal(np.delete(X, 1, 0), np.delete(Y, 1, 0))         # other points stay
 
 
+
+def test_numinput():
+    from types import SimpleNamespace as E
+    from numinput import NumInput, starts
+    k = lambda t: E(type=t, value='PRESS', ctrl=False, alt=False)
+    n = NumInput()
+    assert starts(k('ONE')) and not starts(k('X'))
+    assert not starts(E(type='ONE', value='PRESS', ctrl=True, alt=False))
+    for t in ('ONE', 'PERIOD', 'FIVE', 'PERIOD', 'MINUS'):
+        assert n.key(k(t))
+    assert n.value() == -1.5 and n.shown() == "-1.5", n.shown()
+    for _ in range(3):
+        n.key(k('BACK_SPACE'))
+    assert n.value() == 0.0 and n.shown() == "-0"
+    assert not n.key(k('X'))
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

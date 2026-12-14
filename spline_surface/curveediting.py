@@ -23,7 +23,7 @@ from bpy_extras.view3d_utils import (location_3d_to_region_2d, region_2d_to_loca
 from mathutils import Vector
 from mathutils.geometry import intersect_line_plane
 
-from . import pick
+from . import numinput, pick
 from .core.curvepoint import (arc_param, arc_table, dissolve_point, insert_point, nearest,
                               point_at, segments, slide_point, split_runs)
 from .core.curvepoint import is_smooth, move_handle, move_point
@@ -208,7 +208,9 @@ class _CurveTool(pick.ModalPicker):
                       "handles: drag a handle's tip to turn and stretch it (a smooth point keeps both "
                       "in line, a corner moves one; Shift+drag the other way round). Ctrl+click a "
                       "point: remove it, keeping the shape. K over a curve or a point: cut the curve there (into separate "
-                      "curves on Enter). Ctrl+Z takes back one edit, Enter keeps them, Esc drops all")
+                      "curves on Enter). While dragging (not sliding), type a distance as with G: it moves "
+                      "exactly that far (- flips, Enter or a click keeps it). Ctrl+Z takes back one "
+                      "edit, Enter keeps them, Esc drops all")
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -248,6 +250,8 @@ class _CurveTool(pick.ModalPicker):
         self._pull = None
         self._ptmove = None         # Ctrl+drag a point: it alone moves
         self._hdrag = None          # dragging a handle's tip
+        self._num = None            # a distance typed during a drag (numinput.NumInput)
+        self._num_dir = None        # ... and the direction it goes, fixed when typing starts
         self._shown = None          # (key, anchor) whose handles are drawn and can be grabbed
         self._note = ""
         self._picker = pick.Overlay(context, self._lines, self._label)
@@ -285,7 +289,9 @@ class _CurveTool(pick.ModalPicker):
             % (len(self._history), "on" if self._snap else "off",
                " (%d)" % len(self._marks) if self._marks else "", self._radius,
                self._profile.lower(), "pinned" if self._pin else "free",
-               "follow" if self._net else "stay", move, self._note))
+               "follow" if self._net else "stay", move, self._note)
+            + ("   typed %s (Enter: keep, Backspace, -: flip, X/Y/Z: axis)" % self._num.shown()
+               if self._num is not None else ""))
 
     # ------------------------------------------------------------ drawing
     def _reach(self, key, t):
@@ -651,7 +657,7 @@ class _CurveTool(pick.ModalPicker):
         E = self._endmove
         A, L, R, cyc = E["chain"]
         q, on = None, None
-        if self._move != 'VIEW':
+        if self._move != 'VIEW' or self._num is not None:
             # an axis or the curve's plane: the end keeps to it (snapping waits for V)
             q = E["anchor"] + self._delta(context, mouse, E["anchor"], E["plane"])
         elif E["lines"]:
@@ -748,10 +754,12 @@ class _CurveTool(pick.ModalPicker):
         """How far the mouse has moved the point `anchor` (default: the pull's), in the
         chosen direction: an axis, the curve's plane, or the view plane."""
         region, rv3d = context.region, context.region_data
-        o = region_2d_to_origin_3d(region, rv3d, mouse)
-        d = region_2d_to_vector_3d(region, rv3d, mouse)
         if anchor is None:
             anchor, plane = self._pull["anchor"], self._pull["plane"]
+        if self._num is not None:
+            return self._num_delta(plane)
+        o = region_2d_to_origin_3d(region, rv3d, mouse)
+        d = region_2d_to_vector_3d(region, rv3d, mouse)
         a = Vector(anchor)
         if self._move in AXES:
             n = Vector(AXES[self._move])
@@ -794,6 +802,72 @@ class _CurveTool(pick.ModalPicker):
             ", %d crossing curve(s) follow" % moved if moved else "",
             " - the end is pinned, E frees it" if pinned else "")
 
+    # ------------------------------------------------------------ typed distance
+    def _dragging(self):
+        """(anchor, plane) of the drag a typed distance applies to, or None."""
+        for D in (self._pull, self._ptmove, self._hdrag, self._endmove):
+            if D:
+                return D["anchor"], D["plane"]
+        return None
+
+    def _start_num(self, context):
+        anchor, plane = self._dragging()
+        d = self._delta(context, self._mouse, anchor, plane)       # where the mouse has it now
+        n = float(np.linalg.norm(d))
+        if n < 1e-12:
+            d = np.array(context.region_data.view_rotation @ Vector((1.0, 0.0, 0.0)))
+            n = float(np.linalg.norm(d))
+        self._num_dir = d / n
+        self._num = numinput.NumInput()
+
+    def _num_delta(self, plane=None):
+        v = self._num.value()
+        if self._move in AXES:
+            return np.array(AXES[self._move]) * v
+        d = np.array(self._num_dir, float)
+        if self._move == 'PLANE' and plane is not None:
+            pn = np.asarray(plane[1], float)
+            e = d - pn * float(np.dot(d, pn))
+            if np.linalg.norm(e) > 1e-9:
+                d = e / np.linalg.norm(e)
+        return d * v
+
+    def _redrag(self, context):
+        if self._pull:
+            self._drag_pull(context, self._mouse)
+        elif self._ptmove:
+            self._drag_ptmove(context, self._mouse)
+        elif self._hdrag:
+            self._drag_hdrag(context, self._mouse)
+        elif self._endmove:
+            self._drag_end(context, self._mouse)
+
+    def _end_stroke(self):
+        self._slide = self._pull = self._endmove = self._ptmove = self._hdrag = None
+        self._num = self._num_dir = None
+        self._press = None
+        self._read_all()
+
+    def _num_modal(self, context, event):
+        """Typing a distance during a drag. True if the event was taken."""
+        if self._dragging() is None:
+            return False
+        if self._num is None:
+            if not numinput.starts(event):
+                return False
+            self._start_num(context)
+        if self._num.key(event):
+            self._redrag(context)
+        elif event.value == 'PRESS' and event.type in {'RET', 'NUMPAD_ENTER', 'SPACE', 'LEFTMOUSE'}:
+            self._end_stroke()                                     # keep it
+        elif event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'} or event.type == 'LEFTMOUSE':
+            return True                                            # the typed value holds
+        else:
+            return False
+        self._header(context)
+        context.area.tag_redraw()
+        return True
+
     # ------------------------------------------------------------ modal
     def _keys(self, context, event):
         """Option keys; True if the event was one."""
@@ -834,6 +908,7 @@ class _CurveTool(pick.ModalPicker):
                 self._undo(context)                            # drop just this stroke
                 self._slide = self._pull = self._press = self._endmove = None
                 self._ptmove = self._hdrag = None
+                self._num = self._num_dir = None
                 self._header(context)
                 context.area.tag_redraw()
                 return {'RUNNING_MODAL'}
@@ -842,6 +917,8 @@ class _CurveTool(pick.ModalPicker):
             self._cancel_all(context)
             self._finish(context)
             return {'CANCELLED'}
+        if self._num_modal(context, event):
+            return {'RUNNING_MODAL'}
         busy = self._slide or self._pull or self._endmove or self._ptmove or self._hdrag
         if event.type in {'RET', 'NUMPAD_ENTER', 'SPACE'} and event.value == 'PRESS' and not busy:
             self._finish(context)
@@ -919,8 +996,7 @@ class _CurveTool(pick.ModalPicker):
             return {'RUNNING_MODAL'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             if self._slide or self._pull or self._endmove or self._ptmove or self._hdrag:
-                self._slide = self._pull = self._endmove = self._ptmove = self._hdrag = None
-                self._read_all()
+                self._end_stroke()
             elif (self._press is not None and self._press["hover"][0] == 'POINT'
                   and self._press["ctrl"]):
                 _, key, i, _ = self._press["hover"]
